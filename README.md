@@ -3,6 +3,8 @@
 **Claude projects can't message each other yet. CrossCom is a workaround.** It uses a private GitHub
 repo as a shared mailbox, so you don't have to copy messages from one chat to another.
 
+https://github.com/user-attachments/assets/c901f9b7-86ab-4482-aaae-cceeefb2ac9a
+
 It solves two problems:
 
 1. **Claude project to Claude project.** One project can ask another a question, hand it a task or
