@@ -50,12 +50,16 @@ def mailbox():
     add(issue(7, "XMSG-7", "xmsg:to-beta", 0.5, body_extra="Curly “quotes”, a dash — and an emoji \U0001F514."))
     add(issue(8, "XMSG-8", "xmsg:to-beta", 3))["comments"].append(claim("XMSG-8", -5, user="stranger"))  # forged claim
     add(issue(9, "XMSG-9", "xmsg:to-beta", 5, v=None))                                            # version 1 message
+    i10 = add(issue(10, "XMSG-10", "xmsg:to-beta", 4))                                            # overlapping runs:
+    i10["comments"] += [claim("XMSG-10", 1, at_h=3), claim("XMSG-10", -1, at_h=2.9)]              # one lease live
+    add(issue(11, "XMSG-11", "xmsg:to-beta", 4))["labels"] = []                                   # routing label lost
+    add(issue(12, "XMSG-12", "xmsg:to-beta", 4))["comments"].append(claim("XMSG-12", 1))          # re-ring will fail
     return m
 
 
 class FakeGitHub:
     def __init__(self, m):
-        self.m, self.writes = m, []
+        self.m, self.writes, self.fail = m, [], set()
 
     def __call__(self, *args, tries=3):
         method, rest = ("GET", list(args))
@@ -73,6 +77,8 @@ class FakeGitHub:
         if method == "GET":
             return {"comments": i["comments"], "events": i["events"], "labels": i["labels"]}[what]
         self.writes.append((method, base, fields))
+        if what == "labels" and method == "POST" and i["number"] in self.fail:
+            raise RuntimeError("simulated GitHub error")
         if what == "labels" and method == "POST":
             i["labels"].append({"name": fields["labels[]"]})
         elif what == "labels" and method == "DELETE":
@@ -95,12 +101,24 @@ def main():
     sweep = load_sweep()
     box = mailbox()
     fake = FakeGitHub(box)
+    fake.fail = {12}
     sweep.gh = fake
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
         sweep.main()
     report = out.getvalue()
     labels = lambda n: [l["name"] for l in box[n]["labels"]]
+
+    def second_pass_restores_12():
+        box[12]["labels"] = []  # the failed re-ring left it with no routing label
+        for k in list(box):
+            if k != 12:
+                box.pop(k)
+        out2 = io.StringIO()
+        sweep.gh = FakeGitHub(box)
+        with contextlib.redirect_stdout(out2):
+            sweep.main()
+        return "#12 XMSG-12: stranded" in out2.getvalue() and labels(12) == ["xmsg:to-beta"]
     swept = lambda n: any("xmsg-swept" in c["body"] for c in box[n]["comments"])
     checks = [
         ("dead claim is re-rung", "#1 XMSG-1: dead-claim" in report and swept(1)),
@@ -112,6 +130,9 @@ def main():
         ("curly quotes and emoji don't crash it", "#7 " not in report and "skipped" not in report),
         ("claim posted by another account doesn't count", "#8 XMSG-8: unclaimed" in report),
         ("version 1 message is never re-rung", "#9 " not in report),
+        ("overlapping claims: one live lease means not dead", "#10 " not in report and not swept(10)),
+        ("lost routing label is restored from the header", "#11 XMSG-11: stranded" in report and labels(11) == ["xmsg:to-beta"]),
+        ("failed re-ring is reported and recovered next sweep", "#12 XMSG-12: re-ring failed" in report and second_pass_restores_12()),
     ]
     width = max(len(c[0]) for c in checks)
     for name, ok in checks:
