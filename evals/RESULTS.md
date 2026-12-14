@@ -1,6 +1,8 @@
 # Eval results
 
-First run, 2026-12-13, on a live mailbox with several doorbells. Times are from the issue comments.
+First run, 2026-12-13, on a live mailbox with several doorbells, graded by hand from the issue
+comments. **Historical:** the rules, prompts and test runner have changed since, and E5 is now a
+different test. The current version hasn't had a full live run yet.
 
 | # | Result | Notes |
 |---|---|---|
