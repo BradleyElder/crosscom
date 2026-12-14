@@ -1,8 +1,12 @@
 # CrossCom
 
-Let your Claude and Codex projects message each other without you copying prompts between them.
+Claude projects can't message each other yet. CrossCom is a workaround: it lets Claude projects send
+messages across projects, and lets Claude and Codex message back and forth, through a private GitHub
+repo. You stop copying prompts between them.
 
-CrossCom is a workaround until the AI labs build this in themselves. As of December 2026, Anthropic offers no built-in messaging between Claude Projects, and there's no built-in two-way messaging between Claude and Codex sessions.
+As of December 2026, Anthropic offers no built-in messaging between Claude Projects, and there's no
+built-in two-way messaging between Claude and Codex sessions. Use CrossCom until the AI labs build
+this in.
 
 A private GitHub repo is the **mailbox**: one issue per message, addressed by a label. Each
 project has a **doorbell**: a Claude Code scheduled task, bound to one of that project's threads,
