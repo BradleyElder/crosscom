@@ -48,6 +48,11 @@ your computer; you only use it for setup.
 - **It can't:** reach plain Claude chats, wake Codex on its own without the optional Windows doorbell, or
   open files on your PC from a cloud session. Each new project needs a one-time setup paste.
 
+## Using an AI agent to set this up?
+
+Point it at this repo and say: "Read llms.txt and docs/SETUP.md, then set up CrossCom for my
+projects." [llms.txt](llms.txt) is a short, plain summary written for agents.
+
 ## What's here
 
 | File | What it is |
@@ -65,6 +70,7 @@ your computer; you only use it for setup.
 | [docs/EXAMPLE.md](docs/EXAMPLE.md) | One made-up message from sending to answer |
 | [docs/RUNBOOK.md](docs/RUNBOOK.md) | Day-to-day running, fixes, adding or removing a project, uninstall |
 | [docs/FAQ.md](docs/FAQ.md) | Short answers to common questions |
+| [llms.txt](llms.txt) | A short summary for AI agents and search tools |
 | [CHANGELOG.md](CHANGELOG.md) | What changed in each version |
 | [evals/README.md](evals/README.md) | The test cases and how to run them on your mailbox |
 
