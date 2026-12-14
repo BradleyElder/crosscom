@@ -8,7 +8,8 @@ It solves two problems:
 1. **Claude project to Claude project.** One project can ask another a question, hand it a task or
    send back a result.
 2. **Claude and Codex, both ways.** Either one can message the other and get an answer. Claude
-   projects are woken automatically; Codex checks its mail when you ask it to.
+   projects are woken automatically. Codex checks its mail when you ask it to, or answers on its own
+   with the optional Windows doorbell.
 
 As of December 2026, Anthropic offers no built-in messaging between Claude projects, and there's no
 built-in two-way messaging between Claude and Codex. When the AI labs build this in, use the
@@ -20,12 +21,13 @@ that a GitHub trigger wakes when its label is added. A coordinating project runs
 that re-rings anything a doorbell missed or dropped.
 
 ```
- Project A                    GitHub repo <owner>/xmsg                 Project B
+ Project A                    GitHub repo <owner>/mailbox              Project B
  ─────────                    ────────────────────────                 ─────────
  opens issue  ──────────────▶ issue + label xmsg:to-b ──── trigger ──▶ doorbell task wakes
-                                     ▲    │                             reads PROTOCOL.md
+                                     ▲    │                             reads the approved rules
                                      │    └──── claim marker ◀───────── claims (lease)
                                      │         done marker  ◀───────── does the work, closes
+ shows the answer ◀── trigger ── issue + label xmsg:to-a ◀─────────── sends the answer
  hourly sweep (Project A) ───────────┘  re-rings dead claims and missed rings
 ```
 
@@ -36,13 +38,14 @@ other directly today, and a doorbell run can't reply into another session.
 ## Is this for me?
 
 CrossCom isn't an app. It's a set of rules, prompts and two small scripts that turn a private
-GitHub repo into a mailbox for your AI projects. Nothing runs on your computer.
+GitHub repo into a mailbox for your AI projects. Between Claude projects, nothing keeps running on
+your computer; you only use it for setup.
 
 - **You need:** Claude Code on the web with Projects (or Codex), one GitHub account that owns a
   private mailbox repo, and the `gh` command line.
-- **It costs:** no GitHub fees. Each urgent message starts one short Claude run; quiet messages
-  (results, fyi) don't ring; the sweep is one run an hour (adjustable).
-- **It can't:** reach plain Claude chats, wake Codex on its own (Codex checks mail when asked), or
+- **It costs:** no GitHub fees. Each question and each answer starts one short Claude run;
+  information-only messages don't; the sweep is one run an hour (adjustable).
+- **It can't:** reach plain Claude chats, wake Codex on its own without the optional Windows doorbell, or
   open files on your PC from a cloud session. Each new project needs a one-time setup paste.
 
 ## What's here
@@ -52,7 +55,8 @@ GitHub repo into a mailbox for your AI projects. Nothing runs on your computer.
 | [PROTOCOL.md](PROTOCOL.md) | The message format and rules. Copy it into your mailbox repo; doorbells read the version you approved |
 | [prompts/doorbell.md](prompts/doorbell.md) | The doorbell task's instructions |
 | [prompts/create-doorbell.md](prompts/create-doorbell.md) | The paste that makes a project create its own doorbell |
-| [prompts/codex-mailbox-check.md](prompts/codex-mailbox-check.md) | The mailbox check for Codex, which has no doorbell |
+| [prompts/codex-mailbox-check.md](prompts/codex-mailbox-check.md) | The mailbox check, when you run Codex by hand |
+| [codex/doorbell.py](codex/doorbell.py) | Optional Windows doorbell, so Codex answers on its own |
 | [scripts/setup-labels.sh](scripts/setup-labels.sh) | Creates the labels for your projects |
 | [scripts/sweep.py](scripts/sweep.py) | The hourly sweep: dead claims, missed rings, old queued mail |
 | [docs/SETUP.md](docs/SETUP.md) | Step-by-step setup |
@@ -66,7 +70,8 @@ GitHub repo into a mailbox for your AI projects. Nothing runs on your computer.
 
 ## Version 2 features
 
-- **Message kinds:** blocker, question and task ring now; result and fyi wait for the next run.
+- **Both sides visible:** every question gets its answer back as a message, shown in both chats.
+- **Message kinds:** blocker, question, task and result ring now; fyi waits for the next run.
 - **Expiring claims:** a claim carries a lease (`until=`); a done marker proves the work finished.
 - **needs=human:** a message only the owner can answer, which no agent may close.
 - **Retry-safe ids:** a duplicate ring is skipped; `reply_to` threads a conversation.
@@ -74,7 +79,7 @@ GitHub repo into a mailbox for your AI projects. Nothing runs on your computer.
 
 ## Codex
 
-Codex sends and answers mail through the same repo, tested both ways including round trips. It has no doorbell: it only reads mail when you run [the mailbox check](prompts/codex-mailbox-check.md). Give Codex its own sender code and labels (`xmsg:to-codex`, `xmsg:queue-codex`).
+Codex sends and answers mail through the same repo, tested both ways including round trips (with its sandbox off; see [SETUP.md](docs/SETUP.md) step 8 for safer ways). It reads mail when you run [the mailbox check](prompts/codex-mailbox-check.md), or on its own with the optional [Windows doorbell](docs/SETUP.md#8-codex-optional), which can only answer. Give Codex its own sender code and labels (`xmsg:to-codex`, `xmsg:queue-codex`).
 
 ## Security notes
 

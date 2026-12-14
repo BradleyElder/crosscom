@@ -2,41 +2,65 @@
 """CrossCom protocol v2 sweep (PROTOCOL.md section 3).
 
 Usage:
-  XMSG_REPO=<owner>/xmsg XMSG_OWNER=<github login> python3 -I sweep.py          # report only
-  ... python3 -I sweep.py --apply                                              # also re-ring
+  XMSG_REPO=<owner>/mailbox XMSG_OWNER=<github login> python3 -I sweep.py      # report only
+  ... python3 -I sweep.py --apply                                              # also ring again
+  XMSG_RULES=<approved commit id> ... python3 -I sweep.py --apply              # also check the rules file
   ... python3 -I sweep.py --apply --now 2026-01-02T00:00:00Z --only 12         # test clock, one issue
 
 Needs Python 3.11+ and an authenticated `gh` CLI with issues write access to the mailbox.
 
-Finds, across open version 2 messages (header v=2) opened by XMSG_OWNER:
-  dead claim     - the latest xmsg-handled lease (until=) passed, no xmsg-done
+Finds, across open version 2 messages (body starts with a v=2 header) opened by XMSG_OWNER:
+  dead claim     - every xmsg-handled lease (until=) passed, no xmsg-done
   unclaimed ring - label xmsg:to-<p>, no claim, 2 h after the label was added
   old queue      - label xmsg:queue-<p>, no claim, 24 h after the label was added
-Only markers posted by XMSG_OWNER whose id equals the issue's header id count.
-Re-ring = add xmsg:to-<p> (after removing it, or the queue label), read back, then
-post the xmsg-swept marker. One re-ring per cause; the next time it goes to the owner.
+Only comments by XMSG_OWNER that start with a marker for the issue's own id count.
+To ring again: re-read the issue, post the xmsg-swept marker (it names the label), then add the
+label, removing it first if it was there. If that fails partway, the next sweep finishes it: it puts
+back a missing label, or rings if no label was added after the marker. Each cause rings once; after
+that it goes to the owner.
+With XMSG_RULES set, it also compares the current PROTOCOL.md with the approved version and, if
+they differ, opens one issue for the owner per new version. It never changes what doorbells follow.
+Exit status: 0 if the sweep worked (even if it has things to tell the owner), 1 if anything failed.
 """
-import json, os, re, subprocess, sys, tempfile, time
+import argparse, json, os, re, subprocess, sys, tempfile, time
 from datetime import datetime, timedelta, timezone
 
-REPO = os.environ.get("XMSG_REPO", "<owner>/xmsg")
+
+def ts(s):
+    d = datetime.fromisoformat(s.replace("Z", "+00:00"))
+    if d.tzinfo is None:
+        raise ValueError(f"time without a zone: {s}")
+    return d
+
+
+_p = argparse.ArgumentParser(description="CrossCom mailbox sweep")
+_p.add_argument("--apply", action="store_true", help="ring again; without it, only report")
+_p.add_argument("--now", type=ts, default=datetime.now(timezone.utc), help="test clock, ISO 8601 with a zone")
+_p.add_argument("--only", type=int, help="check one issue number")
+_a = _p.parse_args()
+APPLY, NOW, ONLY = _a.apply, _a.now, _a.only
+REPO = os.environ.get("XMSG_REPO", "")
 OWNER = os.environ.get("XMSG_OWNER", "")
-APPLY = "--apply" in sys.argv
-NOW = datetime.now(timezone.utc)
-if "--now" in sys.argv:
-    NOW = datetime.fromisoformat(sys.argv[sys.argv.index("--now") + 1].replace("Z", "+00:00"))
-ONLY = int(sys.argv[sys.argv.index("--only") + 1]) if "--only" in sys.argv else None
+RULES = os.environ.get("XMSG_RULES", "")
 MAX_LEASE = timedelta(hours=48)
-LOCK = os.path.join(tempfile.gettempdir(), "xmsg-sweep.lock")
+LOCK = os.path.join(tempfile.gettempdir(), f"xmsg-sweep-{re.sub(r'[^A-Za-z0-9]+', '-', REPO)}.lock")
+FAILED = []
 
 
-def gh(*args, tries=3):
+def gh(*args):
+    """One GitHub call. Reads are retried; writes are not, so a lost reply can't double them."""
+    tries = 1 if "-X" in args else 3
     for k in range(tries):
-        r = subprocess.run(["gh", "api", *args], capture_output=True, text=True, encoding="utf-8")
-        if r.returncode == 0:
-            return json.loads(r.stdout) if r.stdout.strip() else None
-        time.sleep(2 * (k + 1))
-    raise RuntimeError(f"gh api {' '.join(args)} failed: {r.stderr.strip()}")
+        try:
+            r = subprocess.run(["gh", "api", *args], capture_output=True, text=True, encoding="utf-8", timeout=60)
+            if r.returncode == 0:
+                return json.loads(r.stdout) if r.stdout.strip() else None
+            err = r.stderr.strip()
+        except subprocess.TimeoutExpired:
+            err = "no answer in 60 s"
+        if k + 1 < tries:
+            time.sleep(2 * (k + 1))
+    raise RuntimeError(f"gh api {' '.join(args[:3])} failed: {err}")
 
 
 def pages(path):
@@ -51,17 +75,14 @@ def pages(path):
         page += 1
 
 
-def ts(s):
-    d = datetime.fromisoformat(s.replace("Z", "+00:00"))
-    if d.tzinfo is None:
-        raise ValueError(f"time without a zone: {s}")
-    return d
+HDR = re.compile(r"\s*<!--\s*xmsg\b([^>]*)-->")
+CLAIM = re.compile(r"\s*<!--\s*xmsg-handled\s+id=(\S+)\s+by=(\S+?)(?:\s+until=(\S+?))?(?:\s+\w+=\S+?)*\s*-->")
+DONE = re.compile(r"\s*<!--\s*xmsg-done\s+id=(\S+?)[\s>]")
+SWEPT = re.compile(r"\s*<!--\s*xmsg-(?:swept|lease-expired)\s+id=(\S+?)(?:\s+cause=(\S+?))?(?:\s+label=(\S+?))?\s*-->")
 
 
-HDR = re.compile(r"<!--\s*xmsg\b([^>]*)-->")
-CLAIM = re.compile(r"<!--\s*xmsg-handled\s+id=(\S+)\s+by=(\S+?)(?:\s+until=(\S+?))?(?:\s+\w+=\S+?)*\s*-->")
-DONE = re.compile(r"<!--\s*xmsg-done\s+id=(\S+?)[\s>]")
-SWEPT = re.compile(r"<!--\s*xmsg-(?:swept|lease-expired)\s+id=(\S+?)(?:\s+cause=(\S+?))?\s*-->")
+def by_owner(x):
+    return ((x.get("user") or {}).get("login") or "").lower() == OWNER.lower()
 
 
 def label_time(n, name, created):
@@ -73,114 +94,177 @@ def label_time(n, name, created):
     return t
 
 
+def take_lock():
+    """One sweep per mailbox on this machine. Returns our lock's tag."""
+    tag = f"{os.getpid()}-{time.time_ns()}"
+    for _ in range(2):
+        try:
+            fd = os.open(LOCK, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            os.write(fd, tag.encode())
+            os.close(fd)
+            return tag
+        except FileExistsError:
+            if time.time() - os.path.getmtime(LOCK) < 1800:
+                break
+            os.remove(LOCK)  # untouched for 30 minutes: a running sweep refreshes it per issue
+    raise SystemExit(f"sweep: another sweep is running (lock file: {LOCK})")
+
+
+def drop_lock(tag):
+    try:
+        with open(LOCK, encoding="utf-8") as f:
+            mine = f.read() == tag
+        if mine:
+            os.remove(LOCK)
+    except FileNotFoundError:
+        pass
+
+
 def main():
-    if not OWNER:
-        raise SystemExit("Set XMSG_OWNER to the GitHub login allowed to post markers.")
+    if not OWNER or "/" not in REPO:
+        raise SystemExit("Set XMSG_REPO to <owner>/<mailbox> and XMSG_OWNER to the GitHub login allowed to post markers.")
+    if RULES and not re.fullmatch(r"[0-9a-f]{40}", RULES):
+        raise SystemExit("XMSG_RULES must be the full 40-character commit id you approved.")
+    FAILED.clear()
+    tag, out = take_lock(), []
     try:
-        fd = os.open(LOCK, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-    except FileExistsError:
-        if time.time() - os.path.getmtime(LOCK) < 1800:
-            raise SystemExit("sweep: another sweep is running")
-        os.remove(LOCK)
-        fd = os.open(LOCK, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-    os.close(fd)
-    out = []
-    try:
+        if RULES:
+            try:  # no approved rules, no changes
+                gh(f"repos/{REPO}/contents/PROTOCOL.md?ref={RULES}")["sha"]
+            except Exception as e:
+                print(f"rules: could not read the approved version, so nothing was done, {e} -> tell the owner")
+                return 1
         for i in pages(f"repos/{REPO}/issues?state=open"):
+            os.utime(LOCK)
             try:
                 out += check(i)
             except Exception as e:  # one bad issue never stops the sweep
-                out.append(f"#{i.get('number')}: skipped, {e}")
+                FAILED.append(i.get("number"))
+                out.append(f"#{i.get('number')}: failed, {e} -> tell the owner if it repeats")
+        if RULES and ONLY is None:
+            try:
+                out += check_rules()
+            except Exception as e:
+                FAILED.append("rules")
+                out.append(f"rules: could not compare PROTOCOL.md with the approved version, {e} -> tell the owner")
     finally:
-        os.remove(LOCK)
+        drop_lock(tag)
     print("\n".join(out) if out else "sweep: nothing to do")
+    return 1 if FAILED else 0
+
+
+def check_rules():
+    """Tell the owner once when PROTOCOL.md no longer matches the approved version."""
+    path = f"repos/{REPO}/contents/PROTOCOL.md"
+    approved, current = gh(f"{path}?ref={RULES}")["sha"], gh(path)["sha"]
+    if approved == current:
+        return []
+    mark = f"<!-- xmsg-rules-changed file={current} approved={RULES} -->"
+    for i in pages(f"repos/{REPO}/issues?state=all&labels=xmsg:needs-human"):
+        if by_owner(i) and (i.get("body") or "").startswith(mark):
+            return []  # already reported
+    if APPLY:
+        gh("-X", "POST", f"repos/{REPO}/issues", "-f", "title=[XMSG rules changed] PROTOCOL.md differs from the approved version",
+           "-f", "labels[]=xmsg:needs-human", "-f",
+           f"body={mark}\nPROTOCOL.md is not the version you approved ({RULES}). Doorbells locked to that version still "
+           f"follow it. Check the file's history. If you made or want the change, update the id in each doorbell and in the sweep.")
+    return ["rules: PROTOCOL.md differs from the approved version -> tell the owner"]
 
 
 def check(i):
-    if "pull_request" in i or (ONLY and i["number"] != ONLY):
+    if "pull_request" in i or (ONLY is not None and i["number"] != ONLY):
         return []
     n, labels = i["number"], [l["name"] for l in i["labels"]]
-    m = HDR.search(i.get("body") or "")
+    m = HDR.match(i.get("body") or "")
     attrs = dict(re.findall(r"(\w+)=(\S+)", m.group(1))) if m else {}
-    if attrs.get("v") != "2" or (i.get("user") or {}).get("login") != OWNER:
-        return []  # version 1 mail, or not opened by the owner account: never re-rung
+    if attrs.get("v") != "2" or not by_owner(i):
+        return []  # version 1 mail, or not opened by the owner account: never rung again
     mid = attrs.get("id")
     if not mid:
         return [f"#{n}: version 2 header without an id -> tell the owner"]
-    to = [l.split("-", 1)[1] for l in labels if l.startswith("xmsg:to-")]
-    q = [l.split("-", 1)[1] for l in labels if l.startswith("xmsg:queue-")]
-    p = (to or q or [None])[0]
-    stranded = False
-    if not p:
-        # No routing label: an interrupted re-ring (or a manual slip) left it unaddressed.
-        p = re.sub(r"[^a-z0-9-]", "", (attrs.get("to") or "").lower())
-        if not p:
-            return [f"#{n} {mid}: no routing label and no to= in the header -> tell the owner"]
-        stranded = True
+    to = [l for l in labels if l.startswith("xmsg:to-")]
+    q = [l for l in labels if l.startswith("xmsg:queue-")]
     claims, swept, done = [], [], False
-    for c in pages(f"repos/{REPO}/issues/{n}/comments"):
-        if (c.get("user") or {}).get("login") != OWNER:
+    comments = pages(f"repos/{REPO}/issues/{n}/comments")
+    for c in comments:
+        if not by_owner(c):
             continue  # markers from anyone else are ignored
         b, at = c["body"] or "", ts(c["created_at"])
-        if any(d == mid for d in DONE.findall(b)):
+        d, cm, sm = DONE.match(b), CLAIM.match(b), SWEPT.match(b)
+        if d and d.group(1) == mid:
             done = True
-        for cm in CLAIM.finditer(b):
-            if cm.group(1) != mid:
-                continue
+        if cm and cm.group(1) == mid:
             try:
                 until = ts(cm.group(3)) if cm.group(3) else at + timedelta(hours=24)
             except ValueError:
                 until = at + timedelta(hours=2)
-            claims.append((at, min(until, at + MAX_LEASE)))
-        for sm in SWEPT.finditer(b):
-            if sm.group(1) == mid:
-                swept.append(at)
+            claims.append(min(until, at + MAX_LEASE))
+        if sm and sm.group(1) == mid:
+            swept.append((sm.group(2), sm.group(3), at))
     if done:
         return [f"#{n} {mid}: done marker present but still open (receiver should close)"]
-    if stranded:
-        if swept:
-            return [f"#{n} {mid}: still has no routing label after a sweep -> tell the owner"]
-        cause, frm = "stranded", None
-    elif claims:
-        # Dead only when every claim's lease has run out (overlapping runs post several claims).
-        claimed_at, until = max(a for a, _ in claims), max(u for _, u in claims)
-        if until > NOW:
-            return []
-        if any(s > claimed_at for s in swept):
-            return [f"#{n} {mid}: claim still dead after a re-ring -> tell the owner"]
-        cause, frm = "dead-claim", f"xmsg:to-{p}" if to else f"xmsg:queue-{p}"
+    if any(until > NOW for until in claims):
+        return []  # someone is working on it (overlapping runs can post several claims)
+    causes = {c: at for c, _, at in swept}  # latest marker time per cause
+    if not to and not q:
+        # A ring that failed partway left it with no label; our own marker says which one.
+        want = swept[-1][1] if swept else None
+        if not want or "restored" in causes:
+            return [f"#{n} {mid}: no routing label -> tell the owner"]
+        if want != f"xmsg:to-{(attrs.get('to') or '').lower()}":
+            return [f"#{n} {mid}: lost its label, and {want} doesn't match its to= -> tell the owner"]
+        if APPLY:
+            same_as_read(i, labels, comments)
+            add_label(n, want)
+            mark(n, mid, "restored", want, f"put back {want} after a failed ring")
+        return [f"#{n} {mid}: restored -> ring {want}"]
+    if claims:
+        cause = "dead-claim"
     elif to:
-        since = label_time(n, f"xmsg:to-{p}", ts(i["created_at"]))
-        if NOW - since <= timedelta(hours=2):
+        if NOW - label_time(n, to[0], ts(i["created_at"])) <= timedelta(hours=2):
             return []
-        if any(s > since for s in swept):
-            return [f"#{n} {mid}: still unclaimed after a re-ring -> tell the owner"]
-        cause, frm = "unclaimed", f"xmsg:to-{p}"
+        cause = "unclaimed"
     else:
-        since = label_time(n, f"xmsg:queue-{p}", ts(i["created_at"]))
-        if NOW - since <= timedelta(hours=24):
+        if NOW - label_time(n, q[0], ts(i["created_at"])) <= timedelta(hours=24):
             return []
-        cause, frm = "old-queue", f"xmsg:queue-{p}"
-    line = f"#{n} {mid}: {cause} -> ring xmsg:to-{p}"
+        cause = "old-queue"
+    old = (to or q)[0]
+    ring = "xmsg:to-" + old.split("-", 1)[1]
+    # A marker with no label added since means that ring was cut off before it happened: finish it.
+    cut_off = cause in causes and label_time(n, ring, datetime.min.replace(tzinfo=timezone.utc)) < causes[cause]
+    if cause in causes and not cut_off:
+        return [f"#{n} {mid}: {cause} again after ringing once -> tell the owner"]
     if APPLY:
-        try:
-            if frm == f"xmsg:to-{p}":
-                # Removing and re-adding is the only way to fire a new "labeled" event.
-                gh("-X", "DELETE", f"repos/{REPO}/issues/{n}/labels/{frm}")
-                gh("-X", "POST", f"repos/{REPO}/issues/{n}/labels", "-f", f"labels[]=xmsg:to-{p}")
-            else:
-                gh("-X", "POST", f"repos/{REPO}/issues/{n}/labels", "-f", f"labels[]=xmsg:to-{p}")
-                if frm:
-                    gh("-X", "DELETE", f"repos/{REPO}/issues/{n}/labels/{frm}")
-        except RuntimeError as e:
-            return [f"#{n} {mid}: re-ring failed ({e}); the next sweep restores the label -> tell the owner if it repeats"]
-        now_labels = [l["name"] for l in gh(f"repos/{REPO}/issues/{n}/labels")]
-        if f"xmsg:to-{p}" not in now_labels:
-            return [f"#{n} {mid}: re-ring failed (label missing after write) -> retry next sweep"]
-        gh("-X", "POST", f"repos/{REPO}/issues/{n}/comments", "-f",
-           f"body=<!-- xmsg-swept id={mid} cause={cause} -->\nSweep {NOW:%Y-%m-%dT%H:%MZ}: {cause}, rang xmsg:to-{p}.")
-    return [line]
+        same_as_read(i, labels, comments)
+        if not cut_off:
+            mark(n, mid, cause, ring, f"{cause}, ringing {ring}")
+        if old == ring:
+            # Removing and adding again is the only way to fire a new "labeled" event.
+            gh("-X", "DELETE", f"repos/{REPO}/issues/{n}/labels/{ring}")
+            add_label(n, ring)
+        else:
+            add_label(n, ring)
+            gh("-X", "DELETE", f"repos/{REPO}/issues/{n}/labels/{old}")
+    return [f"#{n} {mid}: {cause} -> ring {ring}"]
+
+
+def same_as_read(i, labels, comments):
+    """Refuse to write if the issue was claimed, closed or redirected since we read it."""
+    f = gh(f"repos/{REPO}/issues/{i['number']}")
+    if f["state"] != "open" or [l["name"] for l in f["labels"]] != labels or f["comments"] != len(comments):
+        raise RuntimeError("it changed while being checked; left alone until the next sweep")
+
+
+def mark(n, mid, cause, label, text):
+    gh("-X", "POST", f"repos/{REPO}/issues/{n}/comments", "-f",
+       f"body=<!-- xmsg-swept id={mid} cause={cause} label={label} -->\nSweep {NOW:%Y-%m-%dT%H:%MZ}: {text}.")
+
+
+def add_label(n, name):
+    gh("-X", "POST", f"repos/{REPO}/issues/{n}/labels", "-f", f"labels[]={name}")
+    if name not in [l["name"] for l in gh(f"repos/{REPO}/issues/{n}/labels")]:
+        raise RuntimeError(f"{name} missing after adding it")
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

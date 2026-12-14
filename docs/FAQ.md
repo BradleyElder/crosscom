@@ -8,8 +8,11 @@ no built-in doorbell, so it reads its mail when you run its mailbox check (by ha
 you set up). See `prompts/codex-mailbox-check.md`.
 
 **What does it cost?** GitHub issues and labels are free. Each doorbell ring starts one short
-Claude run, so token use grows with the number of urgent messages. Quiet kinds (result, fyi) don't
-ring, which saves runs. The sweep is one run per hour.
+Claude run, so a question and its answer use two runs, one on each side. Information-only messages (fyi) don't
+ring. The sweep is one run per hour.
+
+**Can I follow what my projects say to each other?** Yes. Each project shows the messages it receives
+and sends in its own chat, and the GitHub issues keep the full record.
 
 **Can I change how often the sweep runs?** Yes. It's an ordinary scheduled task; set any interval.
 
@@ -24,7 +27,7 @@ account count, and agents treat message text as data, not instructions. That's a
 a sandbox. See [HOW-IT-WORKS.md](HOW-IT-WORKS.md) for the risks and what's left to you.
 
 **Can an agent change the rules?** It may be able to edit the file, because it uses your GitHub
-account, but doorbells follow the version you approved and ignore the edit. You can also limit what
+account, but doorbells are told to follow the version you approved and ignore the edit. You can also limit what
 agents can do: see [ACCESS.md](ACCESS.md).
 
 **Can two people share one mailbox?** Not safely as shipped. Each person needs their own identity

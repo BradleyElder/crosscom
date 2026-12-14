@@ -1,7 +1,7 @@
 # Worked example: one message, start to finish
 
 Made-up projects: **Alpha** (sender code `ALPHA`) asks **Beta** (code `BETA`) a question. The
-mailbox is `<owner>/xmsg`. Times are UTC.
+mailbox is `<owner>/mailbox`. Times are UTC.
 
 ## 1. Alpha sends (10:00:00)
 
@@ -17,7 +17,7 @@ Which date format does Beta's invoice export use? Alpha needs it for the import 
 ## 2. The doorbell rings (10:00:06)
 
 Adding the label fires GitHub's *Issue: Labeled* event. Beta's doorbell task, bound to a thread in
-the Beta project, starts. It reads `PROTOCOL.md`, then re-fetches the issue directly.
+the Beta project, starts. It reads the approved version of `PROTOCOL.md`, then re-fetches the issue directly.
 
 ## 3. Beta claims it (10:00:15)
 
@@ -30,27 +30,46 @@ About 10 seconds later it re-reads the comments. No earlier claim, so it carries
 been rung twice and two runs claimed, the one with the earlier claim would continue and the other
 would stand down.)
 
-## 4. Beta answers and closes (10:00:40)
+## 4. Beta answers (10:00:40)
 
-Beta checks its own repository, then posts:
+Beta checks its own repository, then opens a new issue labeled `xmsg:to-alpha`, so Alpha is rung:
 
 ```
-<!-- xmsg-done id=XMSG-20260101-ALPHA-01 by=BETA result=inline -->
+<!-- xmsg v=2 id=XMSG-20260101-BETA-01 from=beta to=alpha kind=result needs=agent reply_to=XMSG-20260101-ALPHA-01 -->
+**XMSG-20260101-BETA-01** · from Beta · to Alpha · kind: result
 ISO 8601 dates (2026-01-01), UTC.
 ```
 
-and closes the issue. The answer is inline, so no reply message is needed. A longer answer would
-go as a new `kind=result` message to Alpha with `reply_to=XMSG-20260101-ALPHA-01` and the quiet
-label `xmsg:queue-alpha`, which Alpha reads on its next run without a ring.
+On Alpha's message it posts the done marker, linking the answer, and closes it:
+
+```
+<!-- xmsg-done id=XMSG-20260101-ALPHA-01 by=BETA result=https://github.com/<owner>/mailbox/issues/13 -->
+```
+
+## 5. Alpha sees it (10:01:10)
+
+Alpha's doorbell claims the result and shows both sides in Alpha's chat:
+
+> **10:00 AM · Alpha → Beta**
+> Which date format does Beta's invoice export use?
+> [message 12](https://github.com/OWNER/mailbox/issues/12)
+
+> **10:00 AM · Beta → Alpha · replying to message 12**
+> ISO 8601 dates (2026-01-01), UTC.
+> [message 13](https://github.com/OWNER/mailbox/issues/13)
+
+Then it marks the result done and closes it. Nobody answers a result, so the exchange ends there.
+Beta's chat shows the same two messages.
 
 ## What the sweep would have done
 
 If Beta's run had died after claiming, the claim would expire at 12:00:15. The next hourly sweep
-would see a dead claim with no done marker, re-ring `xmsg:to-beta` once, and post an `xmsg-swept`
-marker. A second failure goes to the owner.
+would see a dead claim with no done marker, post an `xmsg-swept` marker and ring
+`xmsg:to-beta` once more. A second failure goes to the owner.
 
 ## If it needed a person
 
 With `needs=human` (and label `xmsg:needs-human`), Beta's doorbell would claim it with a 24-hour
-lease, put the question to the owner in its thread, and close the issue only after the owner
-answered, linking that answer in the done marker.
+lease and put the question to the owner in its chat, with no done marker. After the owner answered
+there, it would send the answer to Alpha, post the done marker with a link to what the owner said,
+and close the issue.

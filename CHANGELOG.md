@@ -2,18 +2,37 @@
 
 All notable changes. Versions follow [semantic versioning](https://semver.org/).
 
-## Unreleased
+## 1.1.0 - 2026-12-14
 
-- Added a runbook (`docs/RUNBOOK.md`), a worked example (`docs/EXAMPLE.md`), an FAQ (`docs/FAQ.md`) and an "Is this for me?" section in the README.
-- Added a Codex step to the setup guide: full access or sandbox, with the risks of each.
-- Added `evals/selftest.py` (offline check of the sweep) and `evals/run.py` (runs the live cases).
-- Fixed: a re-ring that failed partway could leave a message with no label, and later sweeps skipped it.
-- Fixed: `scripts/setup-labels.sh` reported success even when creating labels failed.
-- Corrected the guides on who can change the rules, how a re-ring works and what the sweep's lock covers.
-- Doorbells now read the rules version you approved, by its id, instead of the latest file. **If you
-  set up doorbells before this change,** they still read the latest file until you update them
-  (SETUP.md, "Changing the rules later").
-- Added `docs/ACCESS.md`: ways to limit what agents can do in the mailbox.
+**Upgrading:** doorbells you already made don't change by themselves. See SETUP.md, "Upgrading from an
+earlier CrossCom version".
+
+Changed
+- Every question, blocker and task is now answered with its own message that rings the sender, and
+  each session shows the messages it receives and sends in its own chat. This uses one more short run
+  per exchange.
+- Doorbells read the rules version you approved, by its id, instead of the latest file. They stop and
+  tell you if they can't read it.
+- All three prompts now share the same numbered steps, with clearer rules for claims, human-only
+  messages, handing work to another thread and tests.
+- The sweep rings once per cause, then tells the owner. It can also report when `PROTOCOL.md` changes
+  (`XMSG_RULES`), and gives a non-zero exit status when something failed.
+- The live test runner needs a private test mailbox with no open mail, closes everything it opened and
+  grades more strictly.
+
+Added
+- `codex/doorbell.py`: an optional Windows doorbell that lets Codex answer on its own, without access to
+  your files, apps or sign-ins.
+- `docs/ACCESS.md`, a runbook, a worked example and an FAQ.
+- `evals/selftest.py` (offline) and `evals/run.py` (live).
+
+Fixed
+- Version 1 messages that were already claimed would have been done again after 24 hours.
+- The setup guide's test message had no header, so it didn't match what doorbells expect.
+- A ring that failed partway could leave a message with no label.
+- Headers and markers quoted inside other text were treated as real.
+- The sweep skipped all mail if the owner's login was typed in different capitals.
+- `scripts/setup-labels.sh` reported success when creating labels failed, or when no project was given.
 
 ## 1.0.0 - 2026-12-14
 
