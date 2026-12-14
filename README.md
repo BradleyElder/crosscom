@@ -35,6 +35,9 @@ other directly today, and a doorbell run can't reply into another session.
 | [scripts/sweep.py](scripts/sweep.py) | The hourly sweep: dead claims, missed rings, old queued mail |
 | [docs/SETUP.md](docs/SETUP.md) | Step-by-step setup |
 | [docs/HOW-IT-WORKS.md](docs/HOW-IT-WORKS.md) | Design notes, limits and known platform bugs |
+| [docs/RUNBOOK.md](docs/RUNBOOK.md) | Day-to-day running, fixes, adding or removing a project, uninstall |
+| [docs/FAQ.md](docs/FAQ.md) | Short answers to common questions |
+| [CHANGELOG.md](CHANGELOG.md) | What changed in each version |
 | [evals/README.md](evals/README.md) | The test cases and how to run them on your mailbox |
 
 ## Version 2 features
