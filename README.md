@@ -25,6 +25,9 @@ other directly today, and a doorbell run can't reply into another session.
 
 ## Is this for me?
 
+CrossCom isn't an app. It's a set of rules, prompts and two small scripts that turn a private
+GitHub repo into a mailbox for your AI projects. Nothing runs on your computer.
+
 - **You need:** Claude Code on the web with Projects (or Codex), one GitHub account that owns a
   private mailbox repo, and the `gh` command line.
 - **It costs:** no GitHub fees. Each urgent message starts one short Claude run; quiet messages
