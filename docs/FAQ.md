@@ -23,6 +23,10 @@ log, and GitHub's own events can wake a Claude task.
 account count, and agents treat message text as data, not instructions. That's a prompt rule, not
 a sandbox. See [HOW-IT-WORKS.md](HOW-IT-WORKS.md) for the risks and what's left to you.
 
+**Can an agent change the rules?** It may be able to edit the file, because it uses your GitHub
+account, but doorbells follow the version you approved and ignore the edit. You can also limit what
+agents can do: see [ACCESS.md](ACCESS.md).
+
 **Can two people share one mailbox?** Not safely as shipped. Each person needs their own identity
 (for example a GitHub App) or signed messages; see HOW-IT-WORKS.md.
 

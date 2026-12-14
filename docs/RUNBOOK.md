@@ -29,13 +29,15 @@ To see everything open: `gh api -X GET search/issues -f q='repo:<owner>/xmsg is:
 
 - **Add a project:** add its row to `PROTOCOL.md` section 5 by pull request, create its labels
   (`scripts/setup-labels.sh <owner>/xmsg <label>`), then follow SETUP.md steps 3 to 5.
+  Use the new rules id in the new doorbell; the others keep working and can be updated later.
 - **Remove a project:** delete its doorbell task in that project, remove its row from
   `PROTOCOL.md`, and close or re-address any open mail with its labels. Keep the labels so old
   issues still read correctly.
 - **Change the sweep timing:** edit the coordinating project's scheduled task (hourly is the
   default; every few hours is fine for quiet setups).
-- **Change the rules:** edit `PROTOCOL.md` in the mailbox by pull request. Doorbells read it on
-  every run, so no task needs editing.
+- **Change the rules:** edit `PROTOCOL.md` in the mailbox by pull request, then put the new version's
+  id in each doorbell ([SETUP.md](SETUP.md), "Changing the rules later"). Until then, doorbells
+  keep following the version you approved before.
 - **Pause everything:** turn off the doorbell tasks and the sweep task. Mail waits safely in the
   mailbox; turn them back on and run the sweep once to catch up.
 

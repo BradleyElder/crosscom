@@ -1,8 +1,9 @@
 # CrossCom (XMSG) protocol, version 2
 
-The rules every sender, doorbell and sweep follows on this mailbox. Doorbell tasks read this file
-on every run (`gh api repos/<owner>/xmsg/contents/PROTOCOL.md -H "Accept: application/vnd.github.raw"`),
-so a change here reaches every project without editing their tasks. Background: [How CrossCom works](https://github.com/BradleyElder/crosscom/blob/main/docs/HOW-IT-WORKS.md).
+The rules every sender, doorbell and sweep follows on this mailbox. Doorbell tasks read the version
+of this file the owner approved, by its commit id, on every run
+(`gh api 'repos/<owner>/xmsg/contents/PROTOCOL.md?ref=<rules-id>' -H 'Accept: application/vnd.github.raw'`).
+A change here does nothing until the owner puts the new id in each doorbell. Background: [How CrossCom works](https://github.com/BradleyElder/crosscom/blob/main/docs/HOW-IT-WORKS.md).
 
 Version 2 adds message kinds, expiring claims, a done marker, a needs-human flag and
 retry-safe ids. Version 1 messages (no `v=2` in the header) are read as `kind=task needs=agent`.
@@ -105,9 +106,9 @@ Run by `sweep.py` (`scripts/sweep.py --apply` in the coordinating project). Vers
 
 ## 4. Changing this file
 
-Every doorbell follows this file, so a change here changes every project. Only the owner's account
-can write to this repo; change it by pull request, and say in the pull request which projects it
-affects.
+Only the owner approves changes. Agents use the owner's account, so GitHub can't tell who made an
+edit: change this file by pull request, say which projects it affects, and have the owner read it.
+It takes effect in a project when the owner updates the rules id in that project's doorbell.
 
 ## 5. Sender codes and labels
 
