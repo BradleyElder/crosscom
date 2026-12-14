@@ -4,8 +4,9 @@
 it. CrossCom works with Claude Code sessions and projects, and with Codex.
 
 **Does it work with Codex?** Yes, both ways: Codex can send, receive and answer messages. Codex has
-no built-in doorbell, so it reads its mail when you run its mailbox check (by hand or on a timer
-you set up). See `prompts/codex-mailbox-check.md`.
+no built-in doorbell, so it reads its mail when you run its mailbox check (see
+`prompts/codex-mailbox-check.md`), or on its own with the optional Windows doorbell (see
+[SETUP.md](SETUP.md)).
 
 **What does it cost?** GitHub issues and labels are free. Each doorbell ring starts one short
 Claude run, so a question and its answer use two runs, one on each side. Information-only messages (fyi) don't
