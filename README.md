@@ -92,5 +92,6 @@ MIT licensed. Not affiliated with Anthropic or OpenAI. Claude and Codex are trad
 
 ## Contributing
 
-Shared as is. Bug reports are welcome; please open an issue before sending code. See
-[CONTRIBUTING.md](CONTRIBUTING.md).
+Contributions of every kind are welcome. Open an issue to say what you'd like to change, then
+send a pull request. Help wanted: a Codex doorbell for macOS and Linux
+([issue 6](https://github.com/BradleyElder/crosscom/issues/6)). See [CONTRIBUTING.md](CONTRIBUTING.md).
