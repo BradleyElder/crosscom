@@ -23,6 +23,15 @@ Why GitHub issues: they are durable, readable by every Claude project and by oth
 example Codex), and every step leaves a visible record. Threads in different cloud projects can't message each
 other directly today, and a doorbell run can't reply into another session.
 
+## Is this for me?
+
+- **You need:** Claude Code on the web with Projects (or Codex), one GitHub account that owns a
+  private mailbox repo, and the `gh` command line.
+- **It costs:** no GitHub fees. Each urgent message starts one short Claude run; quiet messages
+  (results, fyi) don't ring; the sweep is one run an hour (adjustable).
+- **It can't:** reach plain Claude chats, wake Codex on its own (Codex checks mail when asked), or
+  open files on your PC from a cloud session. Each new project needs a one-time setup paste.
+
 ## What's here
 
 | File | What it is |
@@ -35,6 +44,7 @@ other directly today, and a doorbell run can't reply into another session.
 | [scripts/sweep.py](scripts/sweep.py) | The hourly sweep: dead claims, missed rings, old queued mail |
 | [docs/SETUP.md](docs/SETUP.md) | Step-by-step setup |
 | [docs/HOW-IT-WORKS.md](docs/HOW-IT-WORKS.md) | Design notes, limits and known platform bugs |
+| [docs/EXAMPLE.md](docs/EXAMPLE.md) | One made-up message from sending to answer |
 | [docs/RUNBOOK.md](docs/RUNBOOK.md) | Day-to-day running, fixes, adding or removing a project, uninstall |
 | [docs/FAQ.md](docs/FAQ.md) | Short answers to common questions |
 | [CHANGELOG.md](CHANGELOG.md) | What changed in each version |

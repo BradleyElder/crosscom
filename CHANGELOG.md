@@ -4,7 +4,7 @@ All notable changes. Versions follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
-- Added a runbook (`docs/RUNBOOK.md`) and an FAQ (`docs/FAQ.md`).
+- Added a runbook (`docs/RUNBOOK.md`), a worked example (`docs/EXAMPLE.md`), an FAQ (`docs/FAQ.md`) and an "Is this for me?" section in the README.
 
 ## 1.0.0 - 2026-12-14
 
