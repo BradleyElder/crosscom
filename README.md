@@ -49,13 +49,14 @@ GitHub repo into a mailbox for your AI projects. Nothing runs on your computer.
 
 | File | What it is |
 |---|---|
-| [PROTOCOL.md](PROTOCOL.md) | The message format and rules. Copy it into your mailbox repo; doorbells read it every run |
+| [PROTOCOL.md](PROTOCOL.md) | The message format and rules. Copy it into your mailbox repo; doorbells read the version you approved |
 | [prompts/doorbell.md](prompts/doorbell.md) | The doorbell task's instructions |
 | [prompts/create-doorbell.md](prompts/create-doorbell.md) | The paste that makes a project create its own doorbell |
 | [prompts/codex-mailbox-check.md](prompts/codex-mailbox-check.md) | The mailbox check for Codex, which has no doorbell |
 | [scripts/setup-labels.sh](scripts/setup-labels.sh) | Creates the labels for your projects |
 | [scripts/sweep.py](scripts/sweep.py) | The hourly sweep: dead claims, missed rings, old queued mail |
 | [docs/SETUP.md](docs/SETUP.md) | Step-by-step setup |
+| [docs/ACCESS.md](docs/ACCESS.md) | Optional: give agents their own limited key, account or identity |
 | [docs/HOW-IT-WORKS.md](docs/HOW-IT-WORKS.md) | Design notes, limits and known platform bugs |
 | [docs/EXAMPLE.md](docs/EXAMPLE.md) | One made-up message from sending to answer |
 | [docs/RUNBOOK.md](docs/RUNBOOK.md) | Day-to-day running, fixes, adding or removing a project, uninstall |

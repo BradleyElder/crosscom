@@ -10,6 +10,10 @@ All notable changes. Versions follow [semantic versioning](https://semver.org/).
 - Fixed: a re-ring that failed partway could leave a message with no label, and later sweeps skipped it.
 - Fixed: `scripts/setup-labels.sh` reported success even when creating labels failed.
 - Corrected the guides on who can change the rules, how a re-ring works and what the sweep's lock covers.
+- Doorbells now read the rules version you approved, by its id, instead of the latest file. **If you
+  set up doorbells before this change,** they still read the latest file until you update them
+  (SETUP.md, "Changing the rules later").
+- Added `docs/ACCESS.md`: ways to limit what agents can do in the mailbox.
 
 ## 1.0.0 - 2026-12-14
 
