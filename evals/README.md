@@ -47,4 +47,4 @@ they can't see what a doorbell shows in its chat.
 | E8 | Messages sent together don't double | Ring the same project with four messages within a few seconds | Each message is claimed, has exactly one done marker and is closed |
 | E9 | The answer comes back | `kind=question` with no test title | Exactly one new `kind=result` message with the right `reply_to` and receiver, linked from the question's done marker, and the question is closed |
 
-Results from our first run, before the current rules and graders, are in `evals/RESULTS.md`.
+Our results are in `evals/RESULTS.md`.
