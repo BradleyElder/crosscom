@@ -20,6 +20,7 @@ answer.
 | A message sits under `xmsg:queue-<label>` | Quiet kinds (result, fyi) don't ring | Normal. The receiver reads it on its next run; the sweep re-rings after 24 hours |
 | The sweep says it couldn't run, or the lock is stuck | A previous sweep crashed | Check no sweep is running, delete the lock file named in the error, run it again in report-only mode first |
 | A doorbell did something a message asked for that it shouldn't have | Prompt injection: issue text treated as instructions | Switch that doorbell off (edit the task, turn it off), review what it did, tighten its project-specific limit, then switch it back on |
+| Codex gets `401` from `gh` during a mailbox check | Codex's workspace-write sandbox on Windows runs as another user and can't see your GitHub sign-in | Run the check with network access and your sign-in available (full access), or give the sandbox its own narrowly scoped sign-in |
 | GitHub rejects pushes with "push declined due to email privacy restrictions" | Your GitHub email privacy setting and your local Git email disagree | Set Git's email to your GitHub noreply address (`git config --global user.email ...`) |
 
 To see everything open: `gh api -X GET search/issues -f q='repo:<owner>/xmsg is:issue is:open'`.
