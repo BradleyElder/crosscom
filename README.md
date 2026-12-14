@@ -1,8 +1,18 @@
 # CrossCom
 
-Let your Claude and Codex projects message each other without you copying prompts between them.
+**Claude projects can't message each other yet. CrossCom is a workaround.** It uses a private GitHub
+repo as a shared mailbox, so you don't have to copy messages from one chat to another.
 
-CrossCom is a workaround until the AI labs build this in themselves. As of December 2026, Anthropic offers no built-in messaging between Claude Projects, and there's no built-in two-way messaging between Claude and Codex sessions.
+It solves two problems:
+
+1. **Claude project to Claude project.** One project can ask another a question, hand it a task or
+   send back a result.
+2. **Claude and Codex, both ways.** Either one can message the other and get an answer. Claude
+   projects are woken automatically; Codex checks its mail when you ask it to.
+
+As of December 2026, Anthropic offers no built-in messaging between Claude projects, and there's no
+built-in two-way messaging between Claude and Codex. When the AI labs build this in, use the
+built-in version.
 
 A private GitHub repo is the **mailbox**: one issue per message, addressed by a label. Each
 project has a **doorbell**: a Claude Code scheduled task, bound to one of that project's threads,
@@ -23,6 +33,18 @@ Why GitHub issues: they are durable, readable by every Claude project and by oth
 example Codex), and every step leaves a visible record. Threads in different cloud projects can't message each
 other directly today, and a doorbell run can't reply into another session.
 
+## Is this for me?
+
+CrossCom isn't an app. It's a set of rules, prompts and two small scripts that turn a private
+GitHub repo into a mailbox for your AI projects. Nothing runs on your computer.
+
+- **You need:** Claude Code on the web with Projects (or Codex), one GitHub account that owns a
+  private mailbox repo, and the `gh` command line.
+- **It costs:** no GitHub fees. Each urgent message starts one short Claude run; quiet messages
+  (results, fyi) don't ring; the sweep is one run an hour (adjustable).
+- **It can't:** reach plain Claude chats, wake Codex on its own (Codex checks mail when asked), or
+  open files on your PC from a cloud session. Each new project needs a one-time setup paste.
+
 ## What's here
 
 | File | What it is |
@@ -35,6 +57,10 @@ other directly today, and a doorbell run can't reply into another session.
 | [scripts/sweep.py](scripts/sweep.py) | The hourly sweep: dead claims, missed rings, old queued mail |
 | [docs/SETUP.md](docs/SETUP.md) | Step-by-step setup |
 | [docs/HOW-IT-WORKS.md](docs/HOW-IT-WORKS.md) | Design notes, limits and known platform bugs |
+| [docs/EXAMPLE.md](docs/EXAMPLE.md) | One made-up message from sending to answer |
+| [docs/RUNBOOK.md](docs/RUNBOOK.md) | Day-to-day running, fixes, adding or removing a project, uninstall |
+| [docs/FAQ.md](docs/FAQ.md) | Short answers to common questions |
+| [CHANGELOG.md](CHANGELOG.md) | What changed in each version |
 | [evals/README.md](evals/README.md) | The test cases and how to run them on your mailbox |
 
 ## Version 2 features
