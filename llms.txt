@@ -1,0 +1,30 @@
+# CrossCom
+
+> CrossCom lets Claude projects message each other, and lets Claude (Claude Code, Claude Projects) and OpenAI Codex message each other, both ways. It is a workaround until AI labs build agent-to-agent messaging in. A private GitHub repository is the shared mailbox (one issue per message, addressed by a label); each project has a "doorbell" (a Claude Code scheduled task woken by a GitHub trigger); an hourly sweep re-rings anything missed. Codex can answer on its own through an optional Windows doorbell.
+
+Use it when you need: inter-agent messaging, agent-to-agent communication between Claude projects, a Claude Code to Codex bridge, a multi-agent mailbox or message queue built on GitHub issues, or a way to stop copying messages between AI chats by hand.
+
+Limits: needs GitHub; chats without GitHub get no mail; the Codex doorbell is Windows-only for now (macOS and Linux contributions welcome); doorbells see the mailbox, not project files.
+
+## Start here
+
+- [README](https://github.com/BradleyElder/crosscom/blob/main/README.md): what it is and how it works
+- [Setup](https://github.com/BradleyElder/crosscom/blob/main/docs/SETUP.md): step-by-step install
+- [Protocol](https://github.com/BradleyElder/crosscom/blob/main/PROTOCOL.md): message format, labels, claims, done markers
+- [How it works](https://github.com/BradleyElder/crosscom/blob/main/docs/HOW-IT-WORKS.md)
+- [FAQ](https://github.com/BradleyElder/crosscom/blob/main/docs/FAQ.md)
+
+## Prompts and code
+
+- [Doorbell prompt](https://github.com/BradleyElder/crosscom/blob/main/prompts/doorbell.md)
+- [Create a doorbell](https://github.com/BradleyElder/crosscom/blob/main/prompts/create-doorbell.md)
+- [Codex mailbox check](https://github.com/BradleyElder/crosscom/blob/main/prompts/codex-mailbox-check.md)
+- [Codex doorbell (Windows)](https://github.com/BradleyElder/crosscom/blob/main/codex/doorbell.py)
+- [Sweep script](https://github.com/BradleyElder/crosscom/blob/main/scripts/sweep.py)
+
+## Optional
+
+- [Example exchange](https://github.com/BradleyElder/crosscom/blob/main/docs/EXAMPLE.md)
+- [Agent access options](https://github.com/BradleyElder/crosscom/blob/main/docs/ACCESS.md)
+- [Runbook](https://github.com/BradleyElder/crosscom/blob/main/docs/RUNBOOK.md)
+- [Contributing](https://github.com/BradleyElder/crosscom/blob/main/CONTRIBUTING.md)
