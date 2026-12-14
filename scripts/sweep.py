@@ -110,8 +110,13 @@ def check(i):
     to = [l.split("-", 1)[1] for l in labels if l.startswith("xmsg:to-")]
     q = [l.split("-", 1)[1] for l in labels if l.startswith("xmsg:queue-")]
     p = (to or q or [None])[0]
+    stranded = False
     if not p:
-        return []
+        # No routing label: an interrupted re-ring (or a manual slip) left it unaddressed.
+        p = re.sub(r"[^a-z0-9-]", "", (attrs.get("to") or "").lower())
+        if not p:
+            return [f"#{n} {mid}: no routing label and no to= in the header -> tell the owner"]
+        stranded = True
     claims, swept, done = [], [], False
     for c in pages(f"repos/{REPO}/issues/{n}/comments"):
         if (c.get("user") or {}).get("login") != OWNER:
@@ -132,8 +137,13 @@ def check(i):
                 swept.append(at)
     if done:
         return [f"#{n} {mid}: done marker present but still open (receiver should close)"]
-    if claims:
-        claimed_at, until = max(claims)
+    if stranded:
+        if swept:
+            return [f"#{n} {mid}: still has no routing label after a sweep -> tell the owner"]
+        cause, frm = "stranded", None
+    elif claims:
+        # Dead only when every claim's lease has run out (overlapping runs post several claims).
+        claimed_at, until = max(a for a, _ in claims), max(u for _, u in claims)
         if until > NOW:
             return []
         if any(s > claimed_at for s in swept):
@@ -153,12 +163,17 @@ def check(i):
         cause, frm = "old-queue", f"xmsg:queue-{p}"
     line = f"#{n} {mid}: {cause} -> ring xmsg:to-{p}"
     if APPLY:
-        if frm == f"xmsg:to-{p}":
-            gh("-X", "DELETE", f"repos/{REPO}/issues/{n}/labels/{frm}")
-            gh("-X", "POST", f"repos/{REPO}/issues/{n}/labels", "-f", f"labels[]=xmsg:to-{p}")
-        else:
-            gh("-X", "POST", f"repos/{REPO}/issues/{n}/labels", "-f", f"labels[]=xmsg:to-{p}")
-            gh("-X", "DELETE", f"repos/{REPO}/issues/{n}/labels/{frm}")
+        try:
+            if frm == f"xmsg:to-{p}":
+                # Removing and re-adding is the only way to fire a new "labeled" event.
+                gh("-X", "DELETE", f"repos/{REPO}/issues/{n}/labels/{frm}")
+                gh("-X", "POST", f"repos/{REPO}/issues/{n}/labels", "-f", f"labels[]=xmsg:to-{p}")
+            else:
+                gh("-X", "POST", f"repos/{REPO}/issues/{n}/labels", "-f", f"labels[]=xmsg:to-{p}")
+                if frm:
+                    gh("-X", "DELETE", f"repos/{REPO}/issues/{n}/labels/{frm}")
+        except RuntimeError as e:
+            return [f"#{n} {mid}: re-ring failed ({e}); the next sweep restores the label -> tell the owner if it repeats"]
         now_labels = [l["name"] for l in gh(f"repos/{REPO}/issues/{n}/labels")]
         if f"xmsg:to-{p}" not in now_labels:
             return [f"#{n} {mid}: re-ring failed (label missing after write) -> retry next sweep"]

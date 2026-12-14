@@ -6,6 +6,10 @@ All notable changes. Versions follow [semantic versioning](https://semver.org/).
 
 - Added a runbook (`docs/RUNBOOK.md`), a worked example (`docs/EXAMPLE.md`), an FAQ (`docs/FAQ.md`) and an "Is this for me?" section in the README.
 - Added a Codex step to the setup guide: full access or sandbox, with the risks of each.
+- Added `evals/selftest.py` (offline check of the sweep) and `evals/run.py` (runs the live cases).
+- Fixed: a re-ring that failed partway could leave a message with no label, and later sweeps skipped it.
+- Fixed: `scripts/setup-labels.sh` reported success even when creating labels failed.
+- Corrected the guides on who can change the rules, how a re-ring works and what the sweep's lock covers.
 
 ## 1.0.0 - 2026-12-14
 
