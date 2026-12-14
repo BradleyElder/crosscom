@@ -35,6 +35,26 @@ Why GitHub issues: they are durable, readable by every Claude project and by oth
 example Codex), and every step leaves a visible record. Threads in different cloud projects can't message each
 other directly today, and a doorbell run can't reply into another session.
 
+## Common questions
+
+**Can Claude projects message each other?** Not directly, as of December 2026: Anthropic offers no
+built-in messaging between Claude projects. CrossCom lets them do it through a private GitHub repo,
+and the answers come back on their own.
+
+**How do I send a message from one Claude project to another?** Set up CrossCom once in each project,
+then ask in plain words, for example "Ask the Orders project which date format it exports." The other
+project is woken, and its answer appears in your chat.
+
+**Can Claude Code and OpenAI Codex talk to each other?** Yes, with CrossCom, in both directions. Codex
+answers when you ask it to check its mail, or on its own with the optional Windows doorbell.
+
+**How is this different from Claude Code's built-in session messaging?**
+[That feature](https://code.claude.com/docs/en/cross-session-messaging) connects your Claude Code
+sessions. In our December 2026 tests it couldn't deliver a message to another Claude project, and it
+isn't built to reach Codex. If your sessions can already reach each other with it, use that instead.
+
+More in the [FAQ](docs/FAQ.md).
+
 ## Is this for me?
 
 CrossCom isn't an app. It's a set of rules, prompts and two small scripts that turn a private
