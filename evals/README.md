@@ -1,5 +1,30 @@
 # CrossCom evals
 
+## Quick offline check (no account needed)
+
+```bash
+python3 -I evals/selftest.py
+```
+
+Runs the sweep against a made-up mailbox in memory and checks nine decisions (dead claims,
+missed rings, old queued mail, forged claims, curly quotes and emoji, and more). Takes a second.
+Run it after changing `scripts/sweep.py`.
+
+## Live evals (your mailbox and one test project)
+
+```bash
+python3 -I evals/run.py --repo <owner>/xmsg --owner <github login> --project <label>
+```
+
+Opens real test issues in your mailbox, waits for the project's doorbell, grades each case below
+from GitHub, closes what it opened and prints a results table (`--out results.md` saves it).
+About 15 minutes. A full run rings the test project about ten times; Claude limits how many GitHub events start a task each hour, so don't run it twice in a row (a doorbell that stops responding mid-run is usually that limit, not a failure). Use a project whose doorbell is set up, don't run the hourly sweep at the same
+time (E3 and E4 run it themselves), and skip E6 with `--skip E6` if you don't want a test question
+put to you. Each case starts a short Claude run, so it uses some of your usage. Needs Python 3.11+
+and `gh` signed in as the mailbox owner.
+
+## The cases
+
 Scripted messages sent through a live mailbox, each graded pass or fail from the issue's comments,
 labels and state. Run them after any change to `PROTOCOL.md`, a doorbell prompt or the sweep.
 Use a test project (or the doorbell test title) so real work isn't disturbed.
