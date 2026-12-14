@@ -6,7 +6,7 @@
 python3 -I evals/selftest.py
 ```
 
-Runs the sweep against a made-up mailbox in memory and checks nine decisions (dead claims,
+Runs the sweep against a made-up mailbox in memory and checks twelve decisions (dead claims,
 missed rings, old queued mail, forged claims, curly quotes and emoji, and more). Takes a second.
 Run it after changing `scripts/sweep.py`.
 

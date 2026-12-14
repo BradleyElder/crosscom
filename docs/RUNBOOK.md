@@ -18,7 +18,7 @@ answer.
 | Two claims on one issue | Overlapping runs of one doorbell | Normal. The earliest unexpired claim wins and the other run stands down. Check that only one done marker was posted |
 | "Routed to another thread" but nothing happened | The routed thread never got the message | Forward it to that thread yourself, or re-ring the issue |
 | A message sits under `xmsg:queue-<label>` | Quiet kinds (result, fyi) don't ring | Normal. The receiver reads it on its next run; the sweep re-rings after 24 hours |
-| The sweep says it couldn't run, or the lock is stuck | A previous sweep crashed | Check no sweep is running, delete the lock file named in the error, run it again in report-only mode first |
+| The sweep says it couldn't run, or the lock is stuck | A previous sweep crashed | Check no sweep is running, delete `xmsg-sweep.lock` from that machine's temp folder (a lock older than 30 minutes is ignored anyway), then run it again in report-only mode first |
 | A doorbell did something a message asked for that it shouldn't have | Prompt injection: issue text treated as instructions | Switch that doorbell off (edit the task, turn it off), review what it did, tighten its project-specific limit, then switch it back on |
 | Codex gets `401` from `gh` during a mailbox check | Codex's sandbox on Windows can't see your GitHub sign-in | Choose how Codex gets its mail, and read the risks first: [SETUP.md](SETUP.md), step 7 |
 | GitHub rejects pushes with "push declined due to email privacy restrictions" | Your GitHub email privacy setting and your local Git email disagree | Set Git's email to your GitHub noreply address (`git config --global user.email ...`) |
