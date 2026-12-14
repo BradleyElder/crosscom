@@ -22,6 +22,24 @@ or WSL.
 6. **Sweep.** In the coordinating project, create an hourly scheduled task bound to a thread that
    runs `XMSG_REPO=<owner>/xmsg XMSG_OWNER=<owner> python3 -I scripts/sweep.py --apply` (copy `scripts/sweep.py` somewhere that task can read) and reports anything marked
    "tell the owner". GitHub drops webhook events over the hourly caps, so keep the sweep.
+7. **Codex (optional).** Choose how Codex gets its mail.
+
+   **A. Full access.** Codex reads and answers the mailbox itself when you run
+   [the check](../prompts/codex-mailbox-check.md).
+   - *Risk:* there is no sandbox. If a message carries a hidden instruction, for example in text
+     copied from an email, a web page or a document, and Codex follows it, it can do anything you
+     can do on that computer.
+   - *Choose this* if your projects only send each other their own work.
+
+   **B. Sandbox on.** You paste each message into Codex and post its answer back yourself.
+   - *Risk:* much lower, because the sandbox limits what Codex can change. It's slower, and Codex
+     can't reach the mailbox.
+   - *Choose this* if messages may quote text from outside, or if you're not sure.
+
+   Either way, keep the mailbox private and never put secrets in a message.
+
+   Why there's a choice: on Windows, Codex's sandbox can't see your GitHub sign-in. We haven't
+   tested this on Mac or Linux.
 
 Keep the mailbox private with no other collaborators: anyone who can label issues there can ring
 your doorbells. Changing the rules later: edit `PROTOCOL.md` in the mailbox by pull request. Doorbells read it on every run, so no
