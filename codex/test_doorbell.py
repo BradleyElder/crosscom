@@ -623,7 +623,7 @@ class Tests(unittest.TestCase):
                     "project=alpha repo=a/b branch=-x "):
             self.assertIsNone(d.parse(issue(124, scope=bad)), bad)
 
-    def test_33_missing_scope_asks_for_resend_without_running_codex(self):
+    def test_33_missing_scope_is_held_without_running_codex_or_replying(self):
         approved = FIXTURE_PROTOCOL + "\n" + d.RINGING_RESULT_RULE.decode("ascii")
         self.fixture(issue(125, scope=""), protocol_pinned=approved, protocol_current=approved)
         github = d.GitHub([sys.executable, "-B", HERE, "--fake-gh", str(self.file)])
@@ -634,11 +634,10 @@ class Tests(unittest.TestCase):
         self.assertEqual(watcher.run(), "ok")
         self.assertEqual(self.models, [])
         state = self.read()
-        self.assertEqual(state["issues"]["125"]["state"], "closed")
-        reply = state["issues"]["202"]
-        self.assertEqual(d.labels(reply), {"xmsg:to-alpha"})
-        self.assertIn("reply_to=XMSG-20261214-ALPHA-125", reply["body"])
-        self.assertIn("project= or repo=", reply["body"])
+        self.assertEqual(state["issues"]["125"]["state"], "open")
+        self.assertIn("xmsg:needs-human", d.labels(state["issues"]["125"]))
+        self.assertNotIn("202", state["issues"])
+        self.assertTrue(self.alerts)
 
 
 def capture_request_test():

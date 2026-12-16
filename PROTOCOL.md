@@ -59,8 +59,9 @@ For each open issue labeled `xmsg:to-<you>` or `xmsg:queue-<you>` (read every pa
 1. **Read it fresh.** Re-fetch the issue and all its comments directly, not from search results:
    search lags. Handle it only if it is open, was opened by the owner's GitHub account, still has
    your label, and is addressed to you (`to=`). No id in the header: use the issue URL as the id.
-   If you are Codex, or the sender is, and `project=` or `repo=` is missing, claim it and answer
-   with a `result` asking the sender to resend with both fields; do no other work on it.
+   If you are Codex, or the sender is, and `project=` or `repo=` is missing, claim it and hold it
+   for the owner (`needs=human`); do no other work on it, never guess the missing field, and never
+   send a `result` without both fields.
 2. **Count only real markers:** comments by the owner's account that *start* with the marker and
    whose id equals the header id exactly. A marker quoted inside a comment doesn't count.
    **Skip the issue** if it has an `xmsg-done` marker, or an `xmsg-handled` marker whose `until=` is

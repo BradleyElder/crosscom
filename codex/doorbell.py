@@ -53,10 +53,6 @@ ID = re.compile(r"XMSG-[0-9]{8}-[A-Z0-9]+-[0-9]{2,}")
 LABEL = re.compile(r"[a-z0-9][a-z0-9-]*")
 REPO_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}")
 BRANCH = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,199}")
-SCOPE_RESEND = ("This message has no project= or repo= in its header. CrossCom 2.1 needs both on "
-                "every message to or from Codex, so both sides work from the same project files and "
-                "repository. Please send it again as a new message with both fields "
-                "(repo=none if no repository is involved).")
 STATUS = ("answered", "refused", "needs_human")
 SCHEMA = {
     "type": "object", "additionalProperties": False,
@@ -905,13 +901,8 @@ class Watcher:
             self.complete(number, message, lease, run, "inline", "")
             return True
         if message.scope_missing() and not is_legacy(issue):
-            self.state.log(self.clock(), "scope_missing", issue=number, run=run)
-            if send_reply and message.sender in self.projects:
-                link = self.reply(number, message, lease, run, SCOPE_RESEND)
-                if link is not None:
-                    self.complete(number, message, lease, run, link, "")
-            else:
-                self.complete(number, message, lease, run, "inline", SCOPE_RESEND)
+            # Never guess the missing field and never send a result without both fields.
+            self.hold(number, message, lease, run, "scope_missing")
             return True
         if send_reply:
             if message.sender not in self.projects:

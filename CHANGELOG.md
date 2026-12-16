@@ -14,7 +14,7 @@ Added
 - All three prompts open the named project and repository before working, and say so if they can't
   reach them instead of working from another copy.
 - The Codex doorbell reads the new fields, passes them to its answer, writes them into its replies, and
-  answers mail that lacks them with a request to resend, without running a model.
+  holds mail that lacks them for the owner (needs-human), without running a model or replying.
 
 ## 1.1.0 - 2026-12-14
 
