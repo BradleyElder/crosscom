@@ -15,6 +15,10 @@ Added
   reach them instead of working from another copy.
 - The Codex doorbell reads the new fields, passes them to its answer, writes them into its replies, and
   holds mail that lacks them for the owner (needs-human), without running a model or replying.
+- The Codex doorbell no longer stops on every Codex update. Instead of a fixed list of tested Codex
+  versions, it runs a sandbox self-test once for each new version and uses that version only if the
+  test passes. A failed version stays blocked, without retrying every minute, until Codex changes again
+  or you run `--reset-failures`.
 
 ## 1.1.0 - 2026-12-14
 
