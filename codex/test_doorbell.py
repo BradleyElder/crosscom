@@ -134,12 +134,12 @@ def fake_codex():
 
 
 def issue(n, *, needs="agent", label=d.URGENT, user=OWNER, state="open", text="Say pong.",
-          kind="task"):
+          kind="task", scope="project=alpha repo=example-owner/alpha-app "):
     return dict(number=n, state="open", state_direct=state,
                 labels=[{"name": label}], user=user,
                 title=f"XMSG-20261214-ALPHA-{n:02d} sample",
                 body=f"<!-- xmsg v=2 id=XMSG-20261214-ALPHA-{n:02d} from=alpha "
-                     f"to=codex kind={kind} needs={needs} reply_to= -->\n{text}")
+                     f"to=codex kind={kind} needs={needs} {scope}reply_to= -->\n{text}")
 
 
 def comment(number, body, when, user=OWNER):
@@ -495,7 +495,8 @@ class Tests(unittest.TestCase):
         self.assertTrue(all(state["issues"][str(n)]["state"] == "closed" for n in (101, 102, 103)))
         reply = state["issues"]["204"]
         self.assertEqual(d.labels(reply), {"xmsg:to-alpha"})
-        self.assertIn("kind=result needs=agent reply_to=XMSG-20261214-ALPHA-101", reply["body"])
+        self.assertIn("kind=result needs=agent project=alpha repo=example-owner/alpha-app "
+                      "reply_to=XMSG-20261214-ALPHA-101", reply["body"])
         watcher.ringing_results = False
         self.assertEqual(watcher.run(), "protocol_pin_invalid")
 
@@ -604,6 +605,40 @@ class Tests(unittest.TestCase):
         self.assertEqual([self.read()["issues"][str(n)]["state"] for n in (114, 115)],
                          ["closed", "closed"])
         self.assertEqual(len(self.models), 2)
+        self.assertEqual(self.models[0]["project"], "alpha")
+        self.assertEqual(self.models[0]["repo"], "example-owner/alpha-app")
+
+    def test_32_project_and_repo_fields_parse_and_validate(self):
+        message = d.parse(issue(120, scope="project=alpha repo=example-owner/alpha-app "
+                                           "branch=feature/x "))
+        self.assertEqual((message.project, message.repo, message.branch),
+                         ("alpha", "example-owner/alpha-app", "feature/x"))
+        self.assertFalse(message.scope_missing())
+        self.assertIn("project=alpha repo=example-owner/alpha-app branch=feature/x",
+                      d.scope_header(message))
+        self.assertFalse(d.parse(issue(121, scope="repo=none project=alpha ")).scope_missing())
+        self.assertTrue(d.parse(issue(122, scope="")).scope_missing())
+        self.assertTrue(d.parse(issue(123, scope="project=alpha ")).scope_missing())
+        for bad in ("project=Bad! repo=a/b ", "project=alpha repo=not-a-repo ",
+                    "project=alpha repo=a/b branch=-x "):
+            self.assertIsNone(d.parse(issue(124, scope=bad)), bad)
+
+    def test_33_missing_scope_asks_for_resend_without_running_codex(self):
+        approved = FIXTURE_PROTOCOL + "\n" + d.RINGING_RESULT_RULE.decode("ascii")
+        self.fixture(issue(125, scope=""), protocol_pinned=approved, protocol_current=approved)
+        github = d.GitHub([sys.executable, "-B", HERE, "--fake-gh", str(self.file)])
+        watcher = d.Watcher(self.folder, github, self.worker, clock=lambda: self.now,
+                            wait=self.wait, alert=lambda *args: self.alerts.append(args),
+                            protocol_sha=hashlib.sha256(approved.encode()).hexdigest(),
+                            projects={"alpha", "codex"}, ringing_results=True)
+        self.assertEqual(watcher.run(), "ok")
+        self.assertEqual(self.models, [])
+        state = self.read()
+        self.assertEqual(state["issues"]["125"]["state"], "closed")
+        reply = state["issues"]["202"]
+        self.assertEqual(d.labels(reply), {"xmsg:to-alpha"})
+        self.assertIn("reply_to=XMSG-20261214-ALPHA-125", reply["body"])
+        self.assertIn("project= or repo=", reply["body"])
 
 
 def capture_request_test():

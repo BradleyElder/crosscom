@@ -50,6 +50,13 @@ CLAIM = re.compile(
 )
 DONE = re.compile(r"\A\s*<!--\s*xmsg-done\s+id=(\S+?)(?=\s|-->)\s*[^<>\r\n]*-->")
 ID = re.compile(r"XMSG-[0-9]{8}-[A-Z0-9]+-[0-9]{2,}")
+LABEL = re.compile(r"[a-z0-9][a-z0-9-]*")
+REPO_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}")
+BRANCH = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,199}")
+SCOPE_RESEND = ("This message has no project= or repo= in its header. CrossCom 2.1 needs both on "
+                "every message to or from Codex, so both sides work from the same project files and "
+                "repository. Please send it again as a new message with both fields "
+                "(repo=none if no repository is involved).")
 STATUS = ("answered", "refused", "needs_human")
 SCHEMA = {
     "type": "object", "additionalProperties": False,
@@ -149,6 +156,13 @@ class Message:
     needs: str
     reply_to: str
     text: str
+    project: str = ""
+    repo: str = ""
+    branch: str = ""
+
+    def scope_missing(self):
+        # PROTOCOL 2.1: every message to or from Codex names its project and repository.
+        return not (self.project and self.repo)
 
 
 def project_codes(projects):
@@ -187,8 +201,23 @@ def parse(issue, repo=REPO, codes=None):
         "agent", "human", "reply"
     }:
         return None
+    project = attrs.get("project", "").lower()
+    repo_name = attrs.get("repo", "")
+    branch = attrs.get("branch", "")
+    if ((project and not LABEL.fullmatch(project))
+            or (repo_name and repo_name.lower() != "none" and not REPO_NAME.fullmatch(repo_name))
+            or (branch and not BRANCH.fullmatch(branch))):
+        return None
     return Message(mid, sender, kind, needs,
-                   attrs.get("reply_to", ""), body[head.end():].lstrip("\r\n"))
+                   attrs.get("reply_to", ""), body[head.end():].lstrip("\r\n"),
+                   project, repo_name, branch)
+
+
+def scope_header(message):
+    parts = [f"project={message.project}", f"repo={message.repo}"]
+    if message.branch:
+        parts.append(f"branch={message.branch}")
+    return " ".join(parts) if message.project and message.repo else ""
 
 
 def is_legacy(issue):
@@ -875,6 +904,15 @@ class Watcher:
         if quiet_message:
             self.complete(number, message, lease, run, "inline", "")
             return True
+        if message.scope_missing() and not is_legacy(issue):
+            self.state.log(self.clock(), "scope_missing", issue=number, run=run)
+            if send_reply and message.sender in self.projects:
+                link = self.reply(number, message, lease, run, SCOPE_RESEND)
+                if link is not None:
+                    self.complete(number, message, lease, run, link, "")
+            else:
+                self.complete(number, message, lease, run, "inline", SCOPE_RESEND)
+            return True
         if send_reply:
             if message.sender not in self.projects:
                 self.hold(number, message, lease, run, "unknown_reply_project")
@@ -889,7 +927,9 @@ class Watcher:
             return True
         self.state.start(run, message.id, self.clock())
         self.state.log(self.clock(), "codex_started", issue=number, run=run)
-        result = self.worker({"kind": message.kind, "text": message.text})
+        result = self.worker({"kind": message.kind, "project": message.project,
+                              "repo": message.repo, "branch": message.branch,
+                              "text": message.text})
         failure = result.outcome if result.outcome != "ok" else check_answer(result.answer)
         fault = failure in {"codex_version_untested", "codex_version_unavailable"}
         self.state.finish(run, "review" if fault or failure == "sensitive_answer_blocked"
@@ -958,9 +998,11 @@ class Watcher:
         if not self.fence(number, message, lease, run):
             return None
         label = f"xmsg:{'to' if self.ringing_results else 'queue'}-{message.sender}"
+        scope = scope_header(message)
+        shown = f" · project: {message.project} · repo: {message.repo}" if scope else ""
         body = (f"<!-- xmsg v=2 id={mid} from=codex to={message.sender} "
-                f"kind=result needs=agent reply_to={message.id} -->\n"
-                f"**{mid}** · from Codex · to {message.sender} · kind: result\n{text}")
+                f"kind=result needs=agent {scope + ' ' if scope else ''}reply_to={message.id} -->\n"
+                f"**{mid}** · from Codex · to {message.sender} · kind: result{shown}\n{text}")
         result = self.github.api(self.github.base, method="POST", data={
             "title": f"{mid} CrossCom reply", "body": body,
             "labels": [label],

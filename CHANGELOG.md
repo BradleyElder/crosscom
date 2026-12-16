@@ -2,6 +2,20 @@
 
 All notable changes. Versions follow [semantic versioning](https://semver.org/).
 
+## 1.2.0 - unreleased
+
+**Upgrading:** rules version 2.1. Put the new rules id in each doorbell (SETUP.md, "Upgrading from an
+earlier CrossCom version"), and update the Codex doorbell's `doorbell.py`.
+
+Added
+- Two header fields, `project=` and `repo=` (plus optional `branch=`), so the sender and the receiver
+  work from the same project files and the same repository. They are required on every message to or
+  from Codex and recommended on all others. A `result` copies them from the message it answers.
+- All three prompts open the named project and repository before working, and say so if they can't
+  reach them instead of working from another copy.
+- The Codex doorbell reads the new fields, passes them to its answer, writes them into its replies, and
+  answers mail that lacks them with a request to resend, without running a model.
+
 ## 1.1.0 - 2026-12-14
 
 **Upgrading:** doorbells you already made don't change by themselves. See SETUP.md, "Upgrading from an
