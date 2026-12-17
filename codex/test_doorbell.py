@@ -294,8 +294,11 @@ class Tests(unittest.TestCase):
         self.mode = "key"
         self.fixture(issue(71))
         self.run_pass()
-        self.assertEqual(len(self.writes()), 2)  # Claim and lease extension; no label.
+        self.assertEqual(len(self.writes()), 3)  # Claim, lease extension, reason comment; no label.
         self.assertNotIn(d.HUMAN_LABEL, d.labels(self.read()["issues"]["71"]))
+        reason = self.read()["comments"]["71"][-1]["body"]
+        self.assertIn("Held by the Codex doorbell", reason)
+        self.assertIn("input_requires_review", reason)
         self.assertEqual(len(self.alerts), 1)
         self.assertNotIn("ghp_", (self.folder / "events.jsonl").read_text(encoding="utf-8"))
         self.evidence("07")

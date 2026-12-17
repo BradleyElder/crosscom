@@ -585,6 +585,15 @@ class Lease:
     body: str
 
 
+# One plain line per hold reason, posted on the held message. It never quotes the message.
+HOLD_REASONS = {
+    "unknown_reply_project": "the sender is not a project this doorbell can reply to",
+    "input_requires_review": "the message is too long or matched the sensitive-text check",
+    "sensitive_answer_blocked": "the drafted answer matched the sensitive-text check",
+    "needs_human": "Codex said a person must answer this",
+}
+
+
 class Watcher:
     def __init__(self, folder, github, worker, *, clock=utcnow, wait=time.sleep,
                  alert=None, protocol_sha=PROTOCOL_SHA, rules_commit=RULES_COMMIT,
@@ -789,6 +798,12 @@ class Watcher:
                 raise DoorbellError("human_lease_extension_unconfirmed")
             lease.body = body
             self.state.log(self.clock(), "human_lease_extended", issue=number, run=run)
+            if not self.state.get(f"hold_reason_posted:{number}"):
+                why = HOLD_REASONS.get(reason, "it needs the owner's review")
+                self.github.comment(number, f"Held by the Codex doorbell: {why} (`{reason}`). "
+                                    "The owner will review it; the claim lasts 24 hours.")
+                self.state.set(f"hold_reason_posted:{number}", 1)
+                self.state.log(self.clock(), "hold_reason_posted", issue=number, run=run)
 
     def limits(self, mid, number):
         restriction = self.state.restriction(mid, self.clock())
