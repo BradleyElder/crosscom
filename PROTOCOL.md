@@ -55,22 +55,20 @@ One message = one issue on this repo. Header at the top of the body:
 
 ### Addresses: coordinators only
 
-- **Only projects are addresses.** `to=` and `from=` name a project (section 5), and that
-  project's **coordinator** answers for it: the session that speaks for the whole project (in a
-  Claude Project, its coordinator; in Codex, the project's coordinator thread). A thread is never an
-  address, so threads can start and end without breaking anyone's mail.
+- **Only projects are addresses.** `to=` and `from=` name an address in section 5: a project, whose
+  **coordinator** answers for it (the session that speaks for the whole project), or `codex`, whose
+  doorbell routes by `project=` and `repo=` to that project's Codex coordinator thread. A thread is
+  never an address, so threads can start and end without breaking anyone's mail.
 - **The coordinator dispatches.** It hands each message to the thread that owns the work and
-  **records which thread took it** (message id and a link to the thread) in its own project, so the
-  reply links back. It collects the thread's result and sends it to the sender's coordinator as a
-  `result` with `reply_to`. It checks that routed mail arrived and that every routed message gets
-  its reply.
+  records which thread took it (message id and a link to the thread) in its project's memory or
+  mailbox log; the `result` or done marker names that thread, so the reply links back. The answer
+  goes out `from=` the project, sent by the coordinator or by the thread under the coordinator's
+  claim (section 2, step 4).
 - **A doorbell or mailroom acts for its coordinator.** It may claim, route and post on the
-  project's behalf, but mail still goes out from the project's address and the coordinator stays
-  responsible for it. The Codex doorbell dispatches by `project=` to that project's Codex
-  coordinator thread.
-- **Direct thread-to-thread channels** are allowed only when **both coordinators** set one up, for
-  one named piece of work, and each records it in its own project. Messages on it still follow
-  these rules, and the result still answers the original message.
+  project's behalf, and mail still goes out from the project's address.
+- **Direct thread-to-thread channels** are allowed only when **both coordinators** set one up, and
+  each records it in its project's memory or mailbox log. Messages on it still follow these rules:
+  `from=` and `to=` still name the projects, and the result still answers the original message.
 
 ## 2. Receiving (doorbell or any session)
 
