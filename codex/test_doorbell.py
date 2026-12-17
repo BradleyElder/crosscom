@@ -294,8 +294,8 @@ class Tests(unittest.TestCase):
         self.mode = "key"
         self.fixture(issue(71))
         self.run_pass()
-        self.assertEqual(len(self.writes()), 3)  # Claim, human-review label, and lease extension.
-        self.assertIn(d.HUMAN_LABEL, d.labels(self.read()["issues"]["71"]))
+        self.assertEqual(len(self.writes()), 2)  # Claim and lease extension; no label.
+        self.assertNotIn(d.HUMAN_LABEL, d.labels(self.read()["issues"]["71"]))
         self.assertEqual(len(self.alerts), 1)
         self.assertNotIn("ghp_", (self.folder / "events.jsonl").read_text(encoding="utf-8"))
         self.evidence("07")
@@ -366,7 +366,7 @@ class Tests(unittest.TestCase):
         self.run_pass()
         self.assertEqual(len(self.models), 1)
         self.assertEqual(len(self.alerts), 1)
-        self.assertIn(d.HUMAN_LABEL, d.labels(self.read()["issues"]["87"]))
+        self.assertNotIn(d.HUMAN_LABEL, d.labels(self.read()["issues"]["87"]))
         held = d.CLAIM.match(self.read()["comments"]["87"][0]["body"])
         self.assertEqual(d.timestamp(held[3]), NOW + timedelta(seconds=10, hours=24))
         self.assertEqual(self.read()["issues"]["87"]["state"], "open")
