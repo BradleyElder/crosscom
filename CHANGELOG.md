@@ -4,10 +4,13 @@ All notable changes. Versions follow [semantic versioning](https://semver.org/).
 
 ## 1.2.0 - unreleased
 
-**Upgrading:** rules version 2.1. Put the new rules id in each doorbell (SETUP.md, "Upgrading from an
+**Upgrading:** rules version 2.2. Put the new rules id in each doorbell (SETUP.md, "Upgrading from an
 earlier CrossCom version"), and update the Codex doorbell's `doorbell.py`.
 
 Added
+- Coordinators are the only addresses (rules 2.2): mail goes to a project, its coordinator hands it to
+  the thread that owns the work, records which thread took it, and replies itself. Thread-to-thread
+  channels only when both coordinators set one up.
 - Two header fields, `project=` and `repo=` (plus optional `branch=`), so the sender and the receiver
   work from the same project files and the same repository. They are required on every message to or
   from Codex and recommended on all others. A `result` copies them from the message it answers.
