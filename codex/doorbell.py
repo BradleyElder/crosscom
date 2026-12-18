@@ -290,11 +290,6 @@ class GitHub:
     def comment(self, number, body):
         return self.api(f"{self.base}/{number}/comments", method="POST", data={"body": body})
 
-    def human_label(self, number):
-        updated = self.api(f"{self.base}/{number}/labels", method="POST", data={"labels": [HUMAN_LABEL]})
-        if not any(item.get("name") == HUMAN_LABEL for item in updated):
-            raise DoorbellError("human_label_unconfirmed")
-
     def update_claim(self, comment_id, body):
         return self.api(f"{self.base}/comments/{comment_id}", method="PATCH", data={"body": body})
 
@@ -707,6 +702,16 @@ class Lease:
     body: str
 
 
+# One plain line per hold reason, posted on the held message. It never quotes the message.
+HOLD_REASONS = {
+    "scope_missing": "the header does not name the project and repository (rules 2.1)",
+    "unknown_reply_project": "the sender is not a project this doorbell can reply to",
+    "input_requires_review": "the message is too long or matched the sensitive-text check",
+    "sensitive_answer_blocked": "the drafted answer matched the sensitive-text check",
+    "needs_human": "Codex said a person must answer this",
+}
+
+
 class Watcher:
     def __init__(self, folder, github, worker, *, clock=utcnow, wait=time.sleep,
                  alert=None, protocol_sha=PROTOCOL_SHA, rules_commit=RULES_COMMIT,
@@ -900,17 +905,23 @@ class Watcher:
         self.alert_once(f"hold_notified:{number}",
                         f"CrossCom issue #{number} needs the owner's review." + guidance, number)
         self.state.log(self.clock(), reason, issue=number, run=run)
+        # A hold is a 24-hour claim plus a local alert. The needs-human label belongs to the sender's
+        # needs=human header, so a hold never adds it.
         if not already_human and self.fence(number, message, lease, run, allow_human=True):
-            self.github.human_label(number)
-            if self.fence(number, message, lease, run, allow_human=True):
-                until = iso(self.clock() + timedelta(hours=24))
-                body = re.sub(r"(?<= until=)\S+", until, lease.body, count=1)
-                updated = self.github.update_claim(lease.comment, body)
-                if (author(updated) != self.github.owner or updated.get("id") != lease.comment
-                        or updated.get("body") != body):
-                    raise DoorbellError("human_lease_extension_unconfirmed")
-                lease.body = body
-                self.state.log(self.clock(), "human_lease_extended", issue=number, run=run)
+            until = iso(self.clock() + timedelta(hours=24))
+            body = re.sub(r"(?<= until=)\S+", until, lease.body, count=1)
+            updated = self.github.update_claim(lease.comment, body)
+            if (author(updated) != self.github.owner or updated.get("id") != lease.comment
+                    or updated.get("body") != body):
+                raise DoorbellError("human_lease_extension_unconfirmed")
+            lease.body = body
+            self.state.log(self.clock(), "human_lease_extended", issue=number, run=run)
+            if not self.state.get(f"hold_reason_posted:{number}"):
+                why = HOLD_REASONS.get(reason, "it needs the owner's review")
+                self.github.comment(number, f"Held by the Codex doorbell: {why} (`{reason}`). "
+                                    "The owner will review it; the claim lasts 24 hours.")
+                self.state.set(f"hold_reason_posted:{number}", 1)
+                self.state.log(self.clock(), "hold_reason_posted", issue=number, run=run)
 
     def limits(self, mid, number):
         restriction = self.state.restriction(mid, self.clock())

@@ -294,8 +294,11 @@ class Tests(unittest.TestCase):
         self.mode = "key"
         self.fixture(issue(71))
         self.run_pass()
-        self.assertEqual(len(self.writes()), 3)  # Claim, human-review label, and lease extension.
-        self.assertIn(d.HUMAN_LABEL, d.labels(self.read()["issues"]["71"]))
+        self.assertEqual(len(self.writes()), 3)  # Claim, lease extension, reason comment; no label.
+        self.assertNotIn(d.HUMAN_LABEL, d.labels(self.read()["issues"]["71"]))
+        reason = self.read()["comments"]["71"][-1]["body"]
+        self.assertIn("Held by the Codex doorbell", reason)
+        self.assertIn("input_requires_review", reason)
         self.assertEqual(len(self.alerts), 1)
         self.assertNotIn("ghp_", (self.folder / "events.jsonl").read_text(encoding="utf-8"))
         self.evidence("07")
@@ -366,7 +369,7 @@ class Tests(unittest.TestCase):
         self.run_pass()
         self.assertEqual(len(self.models), 1)
         self.assertEqual(len(self.alerts), 1)
-        self.assertIn(d.HUMAN_LABEL, d.labels(self.read()["issues"]["87"]))
+        self.assertNotIn(d.HUMAN_LABEL, d.labels(self.read()["issues"]["87"]))
         held = d.CLAIM.match(self.read()["comments"]["87"][0]["body"])
         self.assertEqual(d.timestamp(held[3]), NOW + timedelta(seconds=10, hours=24))
         self.assertEqual(self.read()["issues"]["87"]["state"], "open")
@@ -635,7 +638,10 @@ class Tests(unittest.TestCase):
         self.assertEqual(self.models, [])
         state = self.read()
         self.assertEqual(state["issues"]["125"]["state"], "open")
-        self.assertIn("xmsg:needs-human", d.labels(state["issues"]["125"]))
+        self.assertNotIn(d.HUMAN_LABEL, d.labels(state["issues"]["125"]))
+        reason = state["comments"]["125"][-1]["body"]
+        self.assertIn("Held by the Codex doorbell", reason)
+        self.assertIn("scope_missing", reason)
         self.assertNotIn("202", state["issues"])
         self.assertTrue(self.alerts)
 
