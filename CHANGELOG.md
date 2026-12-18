@@ -2,6 +2,14 @@
 
 All notable changes. Versions follow [semantic versioning](https://semver.org/).
 
+## Unreleased
+
+Fixed
+- The Codex doorbell no longer adds `xmsg:needs-human` to messages it holds for review. Only the
+  sender's `needs=human` header calls for that label. A hold is still a 24-hour claim and a local alert.
+- A held message now gets one short comment that says why it was held (a reason code and one plain
+  line, never the message text), so the sender can see Codex refused it.
+
 ## 1.1.0 - 2026-12-14
 
 **Upgrading:** doorbells you already made don't change by themselves. See SETUP.md, "Upgrading from an
