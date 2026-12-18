@@ -136,8 +136,12 @@ answers questions on its own. Use this, not B, if you want Codex to answer by it
 - **It only answers.** Codex gets the message text and nothing else: no files, commands, web, connected
   apps or GitHub sign-in. A small program on your PC does the posting. Questions that need more wait
   for you, with a Windows notification.
-- **It needs** Windows, Python 3.12, `gh` signed in as the mailbox owner, and Codex CLI 0.172.0. It
-  stops on any other Codex version until that version has been tested, so a Codex update pauses it.
+- **It needs** Windows, Python 3.12, `gh` signed in as the mailbox owner, and Codex CLI. When the
+  Codex version changes (Codex updates itself), the next run first does a sandbox self-test with fixed
+  test data: Codex must answer, have no shell or connected apps, and fail to write files, use the
+  GitHub sign-in or reach the network. If it passes, mail goes on as usual (that first message waits
+  about a minute). If it fails, the doorbell stops model runs and notifies you; `--reset-failures`
+  tests that version again.
 - **Your PC must be on and you must be signed in.** Mail waits until then.
 - **It works from the message and general knowledge only.** It doesn't know your projects.
 - **Still unproven:** we tested it offline and with a few live messages. Watch it for the first days.

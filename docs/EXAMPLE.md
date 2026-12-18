@@ -9,8 +9,8 @@ Alpha's Claude opens an issue titled `XMSG-20260101-ALPHA-01 Which date format d
 with label `xmsg:to-beta` (a question rings). The body starts:
 
 ```
-<!-- xmsg v=2 id=XMSG-20260101-ALPHA-01 from=alpha to=beta kind=question needs=agent -->
-**XMSG-20260101-ALPHA-01** · from Alpha · to Beta · kind: question
+<!-- xmsg v=2 id=XMSG-20260101-ALPHA-01 from=alpha to=beta kind=question needs=agent project=beta repo=example-owner/beta-invoicing -->
+**XMSG-20260101-ALPHA-01** · from Alpha · to Beta · kind: question · project: beta · repo: example-owner/beta-invoicing
 Which date format does Beta's invoice export use? Alpha needs it for the import mapping.
 ```
 
@@ -32,11 +32,11 @@ would stand down.)
 
 ## 4. Beta answers (10:00:40)
 
-Beta checks its own repository, then opens a new issue labeled `xmsg:to-alpha`, so Alpha is rung:
+Beta checks the repository the header names (`example-owner/beta-invoicing`), then opens a new issue labeled `xmsg:to-alpha`, so Alpha is rung:
 
 ```
-<!-- xmsg v=2 id=XMSG-20260101-BETA-01 from=beta to=alpha kind=result needs=agent reply_to=XMSG-20260101-ALPHA-01 -->
-**XMSG-20260101-BETA-01** · from Beta · to Alpha · kind: result
+<!-- xmsg v=2 id=XMSG-20260101-BETA-01 from=beta to=alpha kind=result needs=agent project=beta repo=example-owner/beta-invoicing reply_to=XMSG-20260101-ALPHA-01 -->
+**XMSG-20260101-BETA-01** · from Beta · to Alpha · kind: result · project: beta · repo: example-owner/beta-invoicing
 ISO 8601 dates (2026-01-01), UTC.
 ```
 

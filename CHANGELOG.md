@@ -2,7 +2,26 @@
 
 All notable changes. Versions follow [semantic versioning](https://semver.org/).
 
-## Unreleased
+## 1.2.0 - unreleased
+
+**Upgrading:** rules version 2.2. Put the new rules id in each doorbell (SETUP.md, "Upgrading from an
+earlier CrossCom version"), and update the Codex doorbell's `doorbell.py`.
+
+Added
+- Coordinators are the only addresses (rules 2.2): mail goes to a project, its coordinator hands it to
+  the thread that owns the work, records which thread took it, and replies itself. Thread-to-thread
+  channels only when both coordinators set one up.
+- Two header fields, `project=` and `repo=` (plus optional `branch=`), so the sender and the receiver
+  work from the same project files and the same repository. They are required on every message to or
+  from Codex and recommended on all others. A `result` copies them from the message it answers.
+- All three prompts open the named project and repository before working, and say so if they can't
+  reach them instead of working from another copy.
+- The Codex doorbell reads the new fields, passes them to its answer, writes them into its replies, and
+  holds mail that lacks them for the owner, without running a model or replying.
+- The Codex doorbell no longer stops on every Codex update. Instead of a fixed list of tested Codex
+  versions, it runs a sandbox self-test once for each new version and uses that version only if the
+  test passes. A failed version stays blocked, without retrying every minute, until Codex changes again
+  or you run `--reset-failures`.
 
 Fixed
 - The Codex doorbell no longer adds `xmsg:needs-human` to messages it holds for review. Only the

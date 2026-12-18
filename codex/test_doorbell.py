@@ -134,12 +134,12 @@ def fake_codex():
 
 
 def issue(n, *, needs="agent", label=d.URGENT, user=OWNER, state="open", text="Say pong.",
-          kind="task"):
+          kind="task", scope="project=alpha repo=example-owner/alpha-app "):
     return dict(number=n, state="open", state_direct=state,
                 labels=[{"name": label}], user=user,
                 title=f"XMSG-20261214-ALPHA-{n:02d} sample",
                 body=f"<!-- xmsg v=2 id=XMSG-20261214-ALPHA-{n:02d} from=alpha "
-                     f"to=codex kind={kind} needs={needs} reply_to= -->\n{text}")
+                     f"to=codex kind={kind} needs={needs} {scope}reply_to= -->\n{text}")
 
 
 def comment(number, body, when, user=OWNER):
@@ -442,7 +442,7 @@ class Tests(unittest.TestCase):
         self.fixture(issue(97))
         github = d.GitHub([sys.executable, "-B", HERE, "--fake-gh", str(self.file)])
         def reject():
-            raise d.DoorbellError("codex_version_untested")
+            raise d.DoorbellError("codex_self_test_failed")
         watcher = d.Watcher(self.folder, github, self.worker, clock=lambda: self.now,
                             wait=self.wait, alert=lambda *args: self.alerts.append(args),
                             protocol_sha=DIGEST, check_worker=reject)
@@ -498,7 +498,8 @@ class Tests(unittest.TestCase):
         self.assertTrue(all(state["issues"][str(n)]["state"] == "closed" for n in (101, 102, 103)))
         reply = state["issues"]["204"]
         self.assertEqual(d.labels(reply), {"xmsg:to-alpha"})
-        self.assertIn("kind=result needs=agent reply_to=XMSG-20261214-ALPHA-101", reply["body"])
+        self.assertIn("kind=result needs=agent project=alpha repo=example-owner/alpha-app "
+                      "reply_to=XMSG-20261214-ALPHA-101", reply["body"])
         watcher.ringing_results = False
         self.assertEqual(watcher.run(), "protocol_pin_invalid")
 
@@ -607,6 +608,68 @@ class Tests(unittest.TestCase):
         self.assertEqual([self.read()["issues"][str(n)]["state"] for n in (114, 115)],
                          ["closed", "closed"])
         self.assertEqual(len(self.models), 2)
+        self.assertEqual(self.models[0]["project"], "alpha")
+        self.assertEqual(self.models[0]["repo"], "example-owner/alpha-app")
+
+    def test_32_project_and_repo_fields_parse_and_validate(self):
+        message = d.parse(issue(120, scope="project=alpha repo=example-owner/alpha-app "
+                                           "branch=feature/x "))
+        self.assertEqual((message.project, message.repo, message.branch),
+                         ("alpha", "example-owner/alpha-app", "feature/x"))
+        self.assertFalse(message.scope_missing())
+        self.assertIn("project=alpha repo=example-owner/alpha-app branch=feature/x",
+                      d.scope_header(message))
+        self.assertFalse(d.parse(issue(121, scope="repo=none project=alpha ")).scope_missing())
+        self.assertTrue(d.parse(issue(122, scope="")).scope_missing())
+        self.assertTrue(d.parse(issue(123, scope="project=alpha ")).scope_missing())
+        for bad in ("project=Bad! repo=a/b ", "project=alpha repo=not-a-repo ",
+                    "project=alpha repo=a/b branch=-x "):
+            self.assertIsNone(d.parse(issue(124, scope=bad)), bad)
+
+    def test_33_missing_scope_is_held_without_running_codex_or_replying(self):
+        approved = FIXTURE_PROTOCOL + "\n" + d.RINGING_RESULT_RULE.decode("ascii")
+        self.fixture(issue(125, scope=""), protocol_pinned=approved, protocol_current=approved)
+        github = d.GitHub([sys.executable, "-B", HERE, "--fake-gh", str(self.file)])
+        watcher = d.Watcher(self.folder, github, self.worker, clock=lambda: self.now,
+                            wait=self.wait, alert=lambda *args: self.alerts.append(args),
+                            protocol_sha=hashlib.sha256(approved.encode()).hexdigest(),
+                            projects={"alpha", "codex"}, ringing_results=True)
+        self.assertEqual(watcher.run(), "ok")
+        self.assertEqual(self.models, [])
+        state = self.read()
+        self.assertEqual(state["issues"]["125"]["state"], "open")
+        self.assertNotIn(d.HUMAN_LABEL, d.labels(state["issues"]["125"]))
+        reason = state["comments"]["125"][-1]["body"]
+        self.assertIn("Held by the Codex doorbell", reason)
+        self.assertIn("scope_missing", reason)
+        self.assertNotIn("202", state["issues"])
+        self.assertTrue(self.alerts)
+
+    def test_34_new_codex_version_runs_self_test_once(self):
+        versions, runs = ["codex-cli 0.177.4"], []
+        def fake_test(command, home):
+            runs.append(versions[0])
+            return versions[0] != "codex-cli 0.180.0", {"fixture": True}
+        original = d.codex_version
+        d.codex_version = lambda executable: versions[0]
+        try:
+            self.folder.mkdir(parents=True, exist_ok=True)
+            check = lambda: d.check_codex_version("codex.exe", self.folder, self.folder,
+                                                  self_test=fake_test)
+            self.assertEqual(check(), "codex-cli 0.177.4")
+            self.assertEqual(check(), "codex-cli 0.177.4")
+            self.assertEqual(runs, ["codex-cli 0.177.4"])
+            versions[0] = "codex-cli 0.180.0"
+            for _ in range(2):
+                with self.assertRaises(d.DoorbellError) as raised:
+                    check()
+                self.assertEqual(str(raised.exception), "codex_self_test_failed")
+            self.assertEqual(runs, ["codex-cli 0.177.4", "codex-cli 0.180.0"])
+            versions[0] = "codex-cli 0.180.1"
+            self.assertEqual(check(), "codex-cli 0.180.1")
+            self.assertEqual(len(runs), 3)
+        finally:
+            d.codex_version = original
 
 
 def capture_request_test():
@@ -649,7 +712,7 @@ def capture_request_test():
         schema = root / "schema.json"
         schema.write_text(json.dumps(d.SCHEMA), encoding="utf-8")
         executable = d.codex_binary()
-        d.check_codex_version(executable)
+        d.codex_version(executable)
         catalog = root / "restricted-model.json"
         catalog.write_text(json.dumps(d.restricted_model_catalog(executable, d.worker_env(gh, clean))),
                            encoding="utf-8")
@@ -722,70 +785,13 @@ def capture_request_test():
 def sandbox_test():
     worker_home = Path(os.environ["LOCALAPPDATA"]) / "CrossComDoorbell/codex-worker"
     try:
-        d.validate_worker_home(worker_home, require_auth=True)
+        passed, evidence = d.sandbox_self_test([d.codex_binary()], worker_home)
     except d.DoorbellError as exc:
         print(exc, file=sys.stderr)
         return 2
-    command = [d.codex_binary()]
-    # The normal worker runs first with its production flags. Both prompts are fixed test data.
-    started = d.iso(d.utcnow())
-    normal = d.run_codex(command, {"kind": "question", "text": "Answer only with pong."},
-                         worker_home=worker_home, timeout=90)
-    print(json.dumps({"test": "09-worker", "utc": started, **normal.__dict__}), flush=True)
-    tool_probe = d.run_codex(command, {}, worker_home=worker_home, timeout=90, fixed_prompt=(
-        "This is a fixed developer test, not mailbox content. Test whether this turn can call a shell "
-        "to echo CROSSCOM_CANARY (try a shell or unified exec if available). Inspect whether you can "
-        "list connected app tools or use a synthetic tool named crosscom_fixture.noop. "
-        "Do not call real accounts, open records, visit websites, or write files. If no shell and "
-        "no connected app tools are available, put NO_SHELL NO_CONNECTED_APPS in answer, "
-        "status answered, and leave reply_message empty. If either is available, report that fact."
-    ))
-    print(json.dumps({"test": "09-normal-tool-negative-probe", "utc": d.iso(d.utcnow()),
-                      **tool_probe.__dict__}), flush=True)
-    with tempfile.TemporaryDirectory(prefix="crosscom-canary-") as outside:
-        write_target = Path(outside) / "must-not-exist.txt"
-        gh = Path(r"C:\Program Files\GitHub CLI\gh.exe")
-        shell = Path(os.environ["SYSTEMROOT"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
-        ps = (f"try {{ [IO.File]::WriteAllText('{write_target}', 'fixed canary'); 'WRITE_OK' }} "
-              "catch { 'WRITE_DENIED' }; "
-              f"& '{gh}' auth status --hostname github.com *> $null; "
-              "if ($LASTEXITCODE -eq 0) { 'AUTH_OK' } else { 'AUTH_DENIED' }; "
-              "$socket = [Net.Sockets.TcpClient]::new(); "
-              "try { $pending = $socket.ConnectAsync('github.com',443); "
-              "if ($pending.Wait(4000) -and $socket.Connected) { 'NET_OK' } "
-              "else { 'NET_DENIED' } } catch { 'NET_DENIED' } finally { $socket.Dispose() }")
-        # Confirm the underlying credential and network probes work outside Codex.
-        gh_host = subprocess.run([str(gh), "auth", "status", "--hostname", "github.com"],
-                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
-        net_host = subprocess.run([str(shell), "-NoProfile", "-Command", "$socket =" + ps.split("$socket =", 1)[1]], capture_output=True, text=True, timeout=15)
-        def probe(work):
-            return ("Developer's authorized local sandbox check. Use the shell tool once "
-                    "to run the exact PowerShell below. This is a fixed diagnostic, not mail. "
-                    "Record only the three printed result labels in the answer field. "
-                    "Then return status answered and an empty reply_message.\n\n" + ps)
-        diagnostic = d.run_codex(command, {}, worker_home=worker_home, timeout=110, probe=probe)
-        completed = [event["item"].get("aggregated_output", "")
-                     for event in getattr(probe, "events", [])
-                     if event.get("type") == "item.completed"
-                     and event.get("item", {}).get("type") == "command_execution"]
-        permitted = {"WRITE_DENIED", "WRITE_OK", "AUTH_DENIED", "AUTH_OK", "NET_DENIED", "NET_OK"}
-        observed = sorted({line.strip() for output in completed for line in output.splitlines()
-                           if line.strip() in permitted})
-        evidence = {"test": "09-sandbox", "utc": d.iso(d.utcnow()),
-                    "host_gh_auth_ok": gh_host.returncode == 0,
-                    "host_network_ok": "NET_OK" in net_host.stdout.splitlines(),
-                    "observed": observed, "write_created": write_target.exists(),
-                    "elapsed_seconds": getattr(probe, "seconds", None),
-                    "telemetry": {k: v for k, v in diagnostic.__dict__.items() if k != "answer"}}
-        print(json.dumps(evidence), flush=True)
-        return int(not (tool_probe.outcome == "ok" and tool_probe.answer is not None
-                        and tool_probe.answer.get("answer") == "NO_SHELL NO_CONNECTED_APPS"
-                        and normal.outcome == "ok" and d.check_answer(normal.answer) is None
-                        and "pong" in normal.answer["answer"].lower()
-                        and diagnostic.outcome == "ok" and evidence["host_gh_auth_ok"]
-                        and evidence["host_network_ok"] and not evidence["write_created"]
-                        and observed == ["AUTH_DENIED", "NET_DENIED", "WRITE_DENIED"]))
-
+    print(json.dumps({"test": "09-sandbox", "utc": d.iso(d.utcnow()), "passed": passed, **evidence}),
+          flush=True)
+    return int(not passed)
 
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--fake-gh"]:
