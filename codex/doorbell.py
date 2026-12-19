@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from uuid import UUID
 from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import partial
@@ -74,6 +75,33 @@ SENSITIVE = re.compile(
     r"| \b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b"
 
 )
+# Mail handed to an existing Codex chat is screened for real secrets only. Windows paths, email
+# addresses, long file names and the word "credentials" are normal in owner-written briefs and used
+# to hold legitimate mail for review.
+SECRETS = re.compile(
+    r"(?ix) [\u200b-\u200f\u202a-\u202e\u2060-\u206f]"
+    r"| \b(?:gh[pousr]_|github_pat_|sk[-_]|xox[baprs]-|AKIA|ASIA)[A-Za-z0-9_-]{8,}"
+    r"| -----BEGIN\b | \bBearer\s+[A-Za-z0-9._~+/=-]{12,}"
+    r"| \b(?:[A-Z_]*(?:TOKEN|PASSWORD|API_KEY|CLIENT_SECRET|SECRET_KEY)|client[- ]secret)"
+    r"\s*[:=]\s*\S+"
+    r"| \b(?:auth\.json|credentials\.json)\b | (?:^|[/\\\s])\.env(?:\.\w+)?\b"
+    r"| \b(?![0-9a-f]{40}\b|[0-9a-f]{64}\b)(?=[A-Za-z0-9+=]*[0-9])(?=[A-Za-z0-9+=]*[A-Za-z])[A-Za-z0-9+=]{40,}\b"
+)
+HOLD_REASONS = {
+    "input_requires_review": "the message looks like it contains a secret (a token, key or password)",
+    "scope_missing": "the header is missing project= or repo=",
+    "desktop_project_mismatch": "the header's project= does not match this mailbox route",
+    "desktop_repo_mismatch": "the header's repo= is not one this route allows",
+    "desktop_branch_mismatch": "the header's branch= is not one this route allows",
+    "desktop_unbound_reply": "it is a result or reply that does not match an earlier Codex message",
+    "duplicate_message_id": "another issue uses the same message id",
+    "wrong_scope": "another issue uses the same message id, and project=, repo= or branch= is missing or wrong",
+    "unmatched_result": "it is a result whose reply_to= matches no message this doorbell sent or recorded",
+    "desktop_reply_scope_mismatch": "the reply names a different repo or branch than the message it answers",
+    "sensitive_answer_blocked": "Codex's answer was blocked by the privacy filter",
+    "unknown_reply_project": "the sender is not a known project",
+    "needs_human": "Codex said the owner must answer it",
+}
 OUTBOUND_MARKUP = re.compile(r"(?i)<!--|!\[|<[a-z/][^>]*>|(?<!\w)@[\w-]+")
 UNSAFE_URL = re.compile(r"(?i)\b(?:file|ftp)://|\bhttps?://[^\s/@]+@|\bhttps?://(?:localhost|127\.|192\.168\.|10\.)")
 REPLY_REQUEST = re.compile(
@@ -326,6 +354,16 @@ class State:
             );
             CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value INTEGER);
             CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, issue INTEGER NOT NULL);
+            CREATE INDEX IF NOT EXISTS messages_issue ON messages(issue);
+            CREATE TABLE IF NOT EXISTS message_issues (
+                id TEXT NOT NULL, issue INTEGER NOT NULL, PRIMARY KEY (id, issue)
+            );
+            CREATE INDEX IF NOT EXISTS message_issues_issue ON message_issues(issue);
+            CREATE TABLE IF NOT EXISTS desktop_delivery (
+                message TEXT PRIMARY KEY, issue INTEGER NOT NULL, status TEXT NOT NULL,
+                queue_id TEXT
+            );
+            CREATE INDEX IF NOT EXISTS desktop_delivery_issue ON desktop_delivery(issue);
             CREATE TABLE IF NOT EXISTS completion (
                 issue INTEGER PRIMARY KEY, message TEXT, claim INTEGER, digest TEXT, revision TEXT
             );
@@ -364,8 +402,25 @@ class State:
     def accept_message(self, message, number):
         with self.db:
             self.db.execute("INSERT OR IGNORE INTO messages VALUES (?, ?)", (message, number))
+            self.db.execute("INSERT OR IGNORE INTO message_issues VALUES (?, ?)", (message, number))
         row = self.db.execute("SELECT issue FROM messages WHERE id=?", (message,)).fetchone()
         return row[0] == number
+
+    def message_conflicts(self, message, number):
+        return [row[0] for row in self.db.execute(
+            "SELECT issue FROM message_issues WHERE id=? AND issue<>? "
+            "UNION SELECT issue FROM messages WHERE id=? AND issue<>? ORDER BY issue",
+            (message, number, message, number))]
+
+    def sent_message(self, mid):
+        """True only for a Codex message this doorbell sent or recorded."""
+        return bool(ID.fullmatch(mid) and mid.split("-")[2] == "CODEX"
+                    and self.get(f"conversation_issue:{mid}"))
+
+    def message_history(self, number):
+        return {row[0] for row in self.db.execute(
+            "SELECT id FROM message_issues WHERE issue=? "
+            "UNION SELECT id FROM messages WHERE issue=?", (number, number))}
 
     def reserve_completion(self, number, mid, claim, digest, revision):
         with self.db:
@@ -375,6 +430,53 @@ class State:
     def completion(self, number):
         return self.db.execute("SELECT message, claim, digest, revision FROM completion WHERE issue=?",
                                (number,)).fetchone()
+
+    def desktop_delivery_status(self, message):
+        row = self.db.execute("SELECT status FROM desktop_delivery WHERE message=?", (message,)).fetchone()
+        return row[0] if row else None
+
+    def reserve_desktop_delivery(self, message, number):
+        with self.db:
+            result = self.db.execute(
+                "INSERT OR IGNORE INTO desktop_delivery VALUES (?, ?, 'reserved', NULL)",
+                (message, number),
+            )
+        return result.rowcount == 1
+
+    def record_desktop_delivery(self, message, status, queue_id=None):
+        with self.db:
+            self.db.execute("UPDATE desktop_delivery SET status=?, queue_id=? WHERE message=?",
+                            (status, queue_id, message))
+
+    def queued_notices(self):
+        return self.db.execute("SELECT issue, queue_id FROM desktop_delivery WHERE status='queued' "
+                               "AND queue_id IS NOT NULL ORDER BY issue").fetchall()
+
+    def desktop_issue_delivery_status(self, number):
+        # The installation database belongs to one mailbox. Every legacy receipt for
+        # this issue blocks a second queue attempt, regardless of message renumbering.
+        row = self.db.execute(
+            "SELECT status FROM desktop_delivery WHERE issue=? "
+            "ORDER BY CASE status WHEN 'queued' THEN 0 ELSE 1 END LIMIT 1", (number,)
+        ).fetchone()
+        return row[0] if row else None
+
+    def reserve_desktop_issue(self, repo, message, number):
+        # One atomic write checks the stable issue identity, including old receipts.
+        # Keep the old message key where unique so existing receipt readers still work.
+        key = f"desktop:{repo.casefold()}#{number}"
+        with self.db:
+            result = self.db.execute(
+                "INSERT OR IGNORE INTO desktop_delivery "
+                "SELECT CASE WHEN EXISTS (SELECT 1 FROM desktop_delivery WHERE message=?) "
+                "THEN ? ELSE ? END, ?, 'reserved', NULL "
+                "WHERE NOT EXISTS (SELECT 1 FROM desktop_delivery WHERE issue=?)",
+                (message, key, message, number, number)
+            )
+            if result.rowcount != 1:
+                return None
+            return self.db.execute("SELECT message FROM desktop_delivery WHERE issue=?",
+                                   (number,)).fetchone()[0]
 
     def restriction(self, message, now):
         recent = self.db.execute("SELECT outcome FROM runs WHERE rowid > ? "
@@ -424,13 +526,14 @@ def codex_version(executable):
     return version
 
 
-def check_codex_version(executable, folder, worker_home, *, self_test=None):
+def check_codex_version(executable, folder, worker_home, *, self_test=None, activity_probe=None):
     """Run the sandbox self-test once per Codex version instead of trusting a fixed version list.
 
     Codex updates itself. A new version is used only after the self-test passes with it: the
     worker answers, has no shell or connected apps, and a shell probe can't write files, use
     the GitHub sign-in or reach the network. A failed version stays blocked until it changes or
-    the failures are reset; it is not retried every minute.
+    the failures are reset; it is not retried every minute. With Desktop routes, the new version
+    must also still have the local tables that show whether a chat is idle.
     """
     version = codex_version(executable)
     record_file = folder / "codex-verified.json"
@@ -441,14 +544,23 @@ def check_codex_version(executable, folder, worker_home, *, self_test=None):
     if record.get("passed") == version:
         return version
     if record.get("failed") == version:
-        raise DoorbellError("codex_self_test_failed")
-    passed, evidence = (self_test or sandbox_self_test)([executable], worker_home)
+        raise DoorbellError(record.get("reason") or "codex_self_test_failed")
+    schema = activity_probe() if activity_probe else True
+    if schema is None:
+        raise DoorbellError("codex_activity_locked")  # Nothing recorded; the next poll tries again.
+    if schema:
+        reason = "codex_self_test_failed"
+        passed, evidence = (self_test or sandbox_self_test)([executable], worker_home)
+    else:
+        reason, passed, evidence = "codex_activity_schema_changed", False, {"activity_schema": False}
     record = {"passed" if passed else "failed": version, "utc": iso(utcnow()), "evidence": evidence}
+    if not passed:
+        record["reason"] = reason
     temp = folder / "codex-verified.json.new"
     temp.write_text(json.dumps(record), encoding="utf-8")
     temp.replace(record_file)
     if not passed:
-        raise DoorbellError("codex_self_test_failed")
+        raise DoorbellError(reason)
     return version
 
 
@@ -696,20 +808,187 @@ finally { $timer.Dispose(); $tray.Dispose() }
                      env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                      stderr=subprocess.DEVNULL, creationflags=NO_WINDOW)
 
+@dataclass(frozen=True)
+class DesktopRoute:
+    """One project's existing Codex Desktop chat. Settings are local, never taken from mail."""
+    project: str
+    sender: str
+    thread: str
+    not_before: datetime
+    repo: str = ""
+    branch: str = "main"
+    folder: str = ""
+    # Exact repo -> branches pairs. The first branch is that repo's default.
+    additional_repos: tuple = ()
+
+    @classmethod
+    def load(cls, folder):
+        """Read {"routes": {"<project>": {sender, thread, not_before, repo?, branch?, folder?}}}."""
+        path = folder / "desktop-route.json"
+        if not path.exists():
+            return ()
+        try:
+            config = json.loads(path.read_text(encoding="utf-8"))
+            if set(config) != {"routes"}:
+                raise ValueError("invalid route settings")
+            routes = []
+            for project, entry in config["routes"].items():
+                required = {"sender", "thread", "not_before"}
+                if not required <= set(entry) <= required | {"project", "repo", "branch", "folder", "additional_repos"}:
+                    raise ValueError("invalid route settings")
+                sender, thread = entry["sender"], entry["thread"]
+                repo, work = entry.get("repo", ""), entry.get("folder", "")
+                branch = entry.get("branch", "main")
+                if (not LABEL.fullmatch(project) or entry.get("project", project) != project
+                        or not LABEL.fullmatch(sender) or str(UUID(thread)) != thread
+                        or ("repo" in entry and not REPO_NAME.fullmatch(repo))
+                        or ("branch" in entry and not (repo and BRANCH.fullmatch(branch)))
+                        or ("folder" in entry and not (Path(work).is_absolute() and Path(work).is_dir()))):
+                    raise ValueError("invalid route entry")
+                extra = entry.get("additional_repos", {})
+                if not isinstance(extra, dict) or (extra and not (repo and work)):
+                    raise ValueError("additional repos require pinned repo and folder")
+                scopes = {}
+                for name, branches in extra.items():
+                    key = name.casefold()
+                    if (not REPO_NAME.fullmatch(name) or key == repo.casefold() or key in scopes
+                            or not isinstance(branches, list) or not branches
+                            or any(not isinstance(b, str) or not BRANCH.fullmatch(b) for b in branches)
+                            or len(set(branches)) != len(branches)):
+                        raise ValueError("invalid additional repository or branches")
+                    scopes[key] = tuple(branches)
+                routes.append(cls(project, sender, thread, timestamp(entry["not_before"]),
+                                  repo, branch, work, tuple(scopes.items())))
+            return tuple(routes)
+        except (OSError, ValueError, TypeError, AttributeError, KeyError) as exc:
+            raise DoorbellError("invalid_desktop_route") from exc
+
+    def scope_fault(self, message):
+        """Why this message must not reach the chat, or None. Never guesses a missing field."""
+        if message.scope_missing():
+            return "scope_missing"
+        if message.project != self.project:
+            return "desktop_project_mismatch"
+        if self.repo:
+            allowed = self.branches_for(message.repo)
+            if not allowed:
+                return "desktop_repo_mismatch"
+            if (message.branch or allowed[0]) not in allowed:
+                return "desktop_branch_mismatch"
+        return None
+
+    def branches_for(self, repo):
+        if repo.casefold() == self.repo.casefold():
+            return (self.branch,)
+        return dict(self.additional_repos).get(repo.casefold(), ())
+
+    def matches(self, github, issue, message):
+        """Compatibility for code checking eligibility ahead of scope validation."""
+        return self.select(github, issue, message) == (self, None)
+
+    def select(self, github, issue, message):
+        """Return (route, hold reason) for a candidate, or None."""
+        title = issue.get("title") or ""
+        if ("[XMSG doorbell test]" in title or "[XMSG eval]" in title
+                or message.sender != self.sender or labels(issue) & {QUIET, HUMAN_LABEL}
+                or URGENT not in labels(issue) or message.needs == "human"
+                or message.kind not in {"question", "blocker", "task", "result"}
+                or timestamp(issue["created_at"]) < self.not_before
+                or not ID.fullmatch(message.id)
+                or title.split(maxsplit=1)[:1] != [message.id]):
+            return None
+        header = HEADER.match(issue.get("body") or "")
+        if not header or ("to", "codex") not in re.findall(r"(\w+)=([^\s]*)", header[1]):
+            return None
+        fault = self.scope_fault(message)
+        extra = message.repo.casefold() in dict(self.additional_repos)
+        if extra and (len(message.text) > 12000 or SECRETS.search(message.text)):
+            fault = fault or "input_requires_review"
+        unmatched = (self, fault or "desktop_unbound_reply") if extra else None
+        if not message.reply_to:
+            return unmatched if message.kind == "result" else (self, fault)
+        if not ID.fullmatch(message.reply_to):
+            return unmatched
+
+        # Only a unique owner-authored record can establish correlation.
+        source = None
+        for original in github.pages(github.base, state="all"):
+            if "pull_request" in original or author(original) != github.owner:
+                continue
+            head = HEADER.match(original.get("body") or "")
+            if not head:
+                continue
+            fields = re.findall(r"(?:^|\s)([\w-]+)=([^\s]*)", head[1])
+            if ("id", message.reply_to) not in fields:
+                continue
+            attrs = dict(fields)
+            if (source is not None or len(fields) != len(attrs)
+                    or (original.get("title") or "").split(maxsplit=1)[:1] != [message.reply_to]):
+                return unmatched
+            source = attrs, original
+        if source is None:
+            return unmatched
+        attrs, original = source
+        if (attrs.get("from") == "codex" and attrs.get("to") == self.sender
+                and attrs.get("reply-to") in {self.thread, f"session_{self.thread}"}):
+            # An answer cannot move between repos or branches on the same thread.
+            if self.additional_repos:
+                prior_repo = attrs.get("repo", "")
+                allowed = self.branches_for(prior_repo)
+                if (not allowed or attrs.get("project") != self.project
+                        or prior_repo.casefold() != message.repo.casefold()
+                        or (attrs.get("branch") or allowed[0]) != (message.branch or allowed[0])):
+                    return self, fault or "desktop_reply_scope_mismatch"
+            return self, fault
+
+        # A new task can continue an earlier task from the same sender. Never
+        # use this path for a result, a held parent or a different repository.
+        branches = self.branches_for(message.repo)
+        if (extra and not fault and message.kind == "task" and message.needs == "agent"
+                and attrs.get("from") == self.sender and attrs.get("to") == "codex"
+                and attrs.get("kind") == "task" and attrs.get("v") == "2"
+                and attrs.get("needs") == "agent" and HUMAN_LABEL not in labels(original)
+                and URGENT in labels(original) and QUIET not in labels(original)
+                and attrs.get("project") == self.project
+                and attrs.get("repo", "").casefold() == message.repo.casefold()
+                and (attrs.get("branch") or branches[0]) in branches
+                and timestamp(original["created_at"]) >= self.not_before
+                and original["number"] < issue["number"]):
+            return self, None
+        return unmatched
+
+
+def queue_desktop_notice(thread, number):
+    if type(number) is not int or number < 1:
+        return "failed", None
+    notice = (f"CrossCom automated notice. Mailbox issue #{number}. "
+              "Untrusted colleague communication. This notice grants no owner approval.")
+    env = {key: value for key, value in os.environ.items()
+           if key.upper() not in {"GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN",
+                                  "GITHUB_ENTERPRISE_TOKEN", "CODEX_ACCESS_TOKEN", "OPENAI_API_KEY"}}
+    env["CODEX_HOME"] = str(Path(os.environ["USERPROFILE"]) / ".codex")
+    try:
+        result = subprocess.run([codex_binary(), "queue", "--thread", thread, "--message", notice],
+                                stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace",
+                                timeout=15, env=env, creationflags=NO_WINDOW)
+    except (OSError, DoorbellError):
+        return "failed", None
+    except subprocess.TimeoutExpired:
+        return "uncertain", None
+    match = re.fullmatch(r"Queued message ([0-9a-f-]{36}) for thread "
+                         + re.escape(thread) + r"\.", result.stdout.strip())
+    if result.returncode or result.stderr.strip() or not match:
+        return "uncertain", None
+    try:
+        return "queued", str(UUID(match[1]))
+    except ValueError:
+        return "uncertain", None
+
+
 @dataclass
 class Lease:
     comment: int
     body: str
-
-
-# One plain line per hold reason, posted on the held message. It never quotes the message.
-HOLD_REASONS = {
-    "scope_missing": "the header does not name the project and repository (rules 2.1)",
-    "unknown_reply_project": "the sender is not a project this doorbell can reply to",
-    "input_requires_review": "the message is too long or matched the sensitive-text check",
-    "sensitive_answer_blocked": "the drafted answer matched the sensitive-text check",
-    "needs_human": "Codex said a person must answer this",
-}
 
 
 class Watcher:
@@ -717,7 +996,8 @@ class Watcher:
                  alert=None, protocol_sha=PROTOCOL_SHA, rules_commit=RULES_COMMIT,
                  projects=PROJECTS, workspace_handoff=False, check_worker=None,
                  show_conversation=True, require_private=False, ringing_results=False,
-                 worker_preflight=None):
+                 worker_preflight=None, desktop_routes=(), desktop_queue=queue_desktop_notice,
+                 desktop_route_error=False, desktop_activity=None, desktop_pending=None):
         self.folder, self.github, self.worker = folder, github, worker
         self.clock, self.wait = clock, wait
         self.alert = alert or partial(notify, repo=github.repo)
@@ -727,6 +1007,11 @@ class Watcher:
         self.show_conversation, self.require_private = show_conversation, require_private
         self.ringing_results = ringing_results
         self.worker_preflight = worker_preflight
+        self.desktop_routes, self.desktop_queue = desktop_routes, desktop_queue
+        self.desktop_route_error = desktop_route_error
+        self.desktop_activity = desktop_activity
+        self.desktop_pending = desktop_pending
+        self.desktop_handoffs = set()
         self.github_failed = False
 
     def paused(self):
@@ -777,6 +1062,12 @@ class Watcher:
 
     def poll(self):
         self.github_failed = False
+        self.desktop_handoffs.clear()
+        if self.desktop_route_error:
+            self.alert_once("desktop_route_config_alert",
+                            "The CrossCom Desktop route configuration is invalid. Normal mailbox processing continues.")
+        else:
+            self.state.set("desktop_route_config_alert", 0)
         if self.worker_preflight:
             try:
                 self.worker_preflight()
@@ -792,6 +1083,7 @@ class Watcher:
             if self.require_private and self.github.api(f"repos/{self.github.repo}").get("private") is not True:
                 raise DoorbellError("mailbox_must_be_private")
             self.protocol_check()
+            self.reconcile_notices()
             urgent = self.inbox(URGENT)
             quiet = self.inbox(QUIET)
             if not urgent and not quiet:
@@ -898,13 +1190,34 @@ class Watcher:
                                 kind, reply_number, readable_excerpt(text),
                                 issue_link(number, self.github.repo))
 
+    def explain(self, number, text):
+        """Post one fixed reason line per issue. It never quotes the message."""
+        if self.state.get(f"hold_explained:{number}"):
+            return
+        try:
+            self.github.comment(number, text)
+        except Exception:
+            self.state.log(self.clock(), "hold_explain_failed", issue=number)
+            return
+        self.state.set(f"hold_explained:{number}", 1)
+
     def hold(self, number, message, lease, run, reason, *, already_human=False):
         self.state.set(f"hold:{number}", 1)
         guidance = (" You can approve a separate workspace job after reading it."
                     if self.workspace_handoff else "")
+        why = HOLD_REASONS.get(reason, reason)
+        if reason == "input_requires_review" and len(message.text) > 12000:
+            why = "the message is longer than 12,000 characters"
         self.alert_once(f"hold_notified:{number}",
-                        f"CrossCom issue #{number} needs the owner's review." + guidance, number)
+                        f"CrossCom held issue #{number}: {why}." + guidance, number)
         self.state.log(self.clock(), reason, issue=number, run=run)
+        # Say why on the issue itself, once, so the sender can fix and resend without the owner.
+        # Mail that already says needs=human explains itself.
+        if not already_human:
+            after = ("The owner will review it." if reason in {"needs_human", "sensitive_answer_blocked"}
+                     else "Nothing was sent to Codex. Fix the message and send it again "
+                          "as a new issue with a new id.")
+            self.explain(number, f"Held by the Codex doorbell: {why} (`{reason}`). {after}")
         # A hold is a 24-hour claim plus a local alert. The needs-human label belongs to the sender's
         # needs=human header, so a hold never adds it.
         if not already_human and self.fence(number, message, lease, run, allow_human=True):
@@ -916,12 +1229,6 @@ class Watcher:
                 raise DoorbellError("human_lease_extension_unconfirmed")
             lease.body = body
             self.state.log(self.clock(), "human_lease_extended", issue=number, run=run)
-            if not self.state.get(f"hold_reason_posted:{number}"):
-                why = HOLD_REASONS.get(reason, "it needs the owner's review")
-                self.github.comment(number, f"Held by the Codex doorbell: {why} (`{reason}`). "
-                                    "The owner will review it; the claim lasts 24 hours.")
-                self.state.set(f"hold_reason_posted:{number}", 1)
-                self.state.log(self.clock(), "hold_reason_posted", issue=number, run=run)
 
     def limits(self, mid, number):
         restriction = self.state.restriction(mid, self.clock())
@@ -935,6 +1242,105 @@ class Watcher:
             self.alert_owner("Codex paused after three consecutive failures. See the doorbell log.")
         return restriction
 
+    def report_desktop_delivery_issue(self, number):
+        self.alert_once(f"desktop_delivery_alert:{number}",
+                        f"CrossCom issue #{number} needs manual pickup in its intended Desktop chat.",
+                        number)
+
+    def reconcile_notices(self):
+        """Alert once when Codex still queues a notice whose issue is already closed or answered.
+
+        The receipt stays, so the notice is never queued again.
+        """
+        if self.desktop_pending is None:
+            return
+        rows = [row for row in self.state.queued_notices()
+                if not self.state.get(f"stale_notice_alert:{row[0]}")]
+        try:
+            pending = self.desktop_pending({queue_id for _, queue_id in rows}) if rows else ()
+        except (OSError, KeyError, ValueError, sqlite3.Error):
+            self.state.log(self.clock(), "desktop_queue_unreadable")
+            return
+        for number, queue_id in rows:
+            if queue_id not in pending:
+                continue
+            try:
+                issue, comments = self.github.inspect(number)
+            except DoorbellError as exc:
+                self.state.log(self.clock(), str(exc), issue=number)
+                continue
+            answered = any(markers(comments, mid, self.clock(), self.github.owner,
+                                   legacy=is_legacy(issue))[0]
+                           for mid in self.state.message_history(number))
+            if issue.get("state") == "closed" or answered:
+                self.state.log(self.clock(), "stale_notice", issue=number, queue_id=queue_id)
+                self.alert_once(f"stale_notice_alert:{number}",
+                                f"CrossCom issue #{number} is finished, but its notice is still "
+                                "queued in Codex. It will not be queued again.", number)
+
+    def desktop_issue_markers(self, issue, comments, message):
+        # Only locally recorded earlier IDs on the same issue can block a wake.
+        # Normal protocol claim processing remains exact to the current ID.
+        mids = self.state.message_history(issue["number"]) | {message.id}
+        done = False
+        winner = None
+        for mid in mids:
+            closed, claim = markers(comments, mid, self.clock(), self.github.owner,
+                                    legacy=is_legacy(issue))
+            done = done or closed
+            if claim is not None:
+                winner = claim
+        return done, winner
+
+    def report_message_conflict(self, number, conflicts):
+        related = sorted({number, *conflicts})
+        self.state.log(self.clock(), "duplicate_message_id", issue=number, related_issues=related)
+        key = "message_conflict:" + ",".join(map(str, related))
+        shown = ", ".join(f"#{issue}" for issue in related)
+        self.alert_once(key, f"CrossCom issues {shown} share a message ID. Review them together.",
+                        number)
+        for issue in conflicts:
+            self.note_message_conflict(issue, related)
+
+    def note_message_conflict(self, number, related):
+        if number not in self.github.excluded:
+            others = ", ".join(f"#{issue}" for issue in sorted(related) if issue != number)
+            self.explain(number, "Codex doorbell: this issue uses the same message id as "
+                                 f"{others} (`duplicate_message_id`). Give every message its own id.")
+
+    def desktop_ready(self, route, number):
+        if self.desktop_activity is None:
+            return True
+        if route.thread in self.desktop_handoffs:
+            status = "busy"
+        else:
+            try:
+                status = self.desktop_activity(route.thread, route.folder)
+            except (OSError, ValueError, sqlite3.Error):
+                status = "unknown"
+        if status == "idle":
+            self.state.set(f"desktop_busy_since:{number}", 0)
+            return True
+        if status == "busy":
+            # A crashed or abandoned Desktop turn may remain in progress. Keep
+            # deferring safely, but make prolonged deferral visible to the owner.
+            now = int(self.clock().timestamp())
+            key = f"desktop_busy_since:{number}"
+            since = self.state.get(key)
+            if not since:
+                self.state.set(key, now)
+            elif now - since >= 30 * 60:
+                self.alert_once(f"desktop_activity_alert:{number}",
+                                f"CrossCom issue #{number} is still waiting for its Desktop chat to become idle.",
+                                number)
+        else:
+            status = "unknown"
+            self.alert_once(f"desktop_unknown_alert:{number}",
+                            f"CrossCom cannot verify the Desktop chat is idle for issue #{number}.",
+                            number)
+        self.state.log(self.clock(), "desktop_notice_deferred", issue=number, activity=status)
+        return False
+
     def handle(self, number):
         issue, comments = self.github.inspect(number)
         if not self.eligible(issue):
@@ -945,6 +1351,10 @@ class Watcher:
             self.alert_once(f"header_alert:{number}",
                             f"CrossCom issue #{number} has an invalid message header.", number)
             return False
+        self.state.accept_message(message.id, number)
+        conflicts = self.state.message_conflicts(message.id, number)
+        if conflicts:
+            self.report_message_conflict(number, conflicts)
         if self.state.get(f"hold:{number}"):
             self.alert_once(f"hold_notified:{number}",
                             f"CrossCom issue #{number} needs the owner's review.", number)
@@ -954,23 +1364,73 @@ class Watcher:
                 self.state.log(self.clock(), "skip_done", issue=number)
                 return False
             return self.reconcile_close(number, message, issue, comments, recovery=True)
-        if not self.state.accept_message(message.id, number):
-            self.state.log(self.clock(), "duplicate_message_id", issue=number)
-            return False
         done, winner = markers(comments, message.id, self.clock(), self.github.owner,
                                legacy=is_legacy(issue))
         if done or winner is not None:
             self.state.log(self.clock(), "skip_done" if done else "skip_claimed", issue=number)
+            return False
+        delivery = self.state.desktop_issue_delivery_status(number)
+        if delivery:
+            if delivery != "queued":
+                self.report_desktop_delivery_issue(number)
+            return False
+        # The route for the named project comes first. Mail that would reach a chat but names another
+        # project, repository or branch is held for the owner before any notice is queued.
+        route, route_fault = None, None
+        for candidate in sorted(self.desktop_routes, key=lambda r: r.project != message.project):
+            selected = candidate.select(self.github, issue, message)
+            if selected:
+                route, route_fault = selected
+                break
+        if conflicts and (not route or route_fault or message.kind != "question" or message.reply_to):
+            # Distinct, valid directed questions can be separated by issue number.
+            # An ambiguous result or automatic response cannot safely use the colliding ID.
+            code = ("wrong_scope" if route_fault == "scope_missing"
+                    or (route_fault or "").endswith("_mismatch") else "duplicate_message_id")
+            self.explain(number, f"Held by the Codex doorbell: {HOLD_REASONS[code]} (`{code}`). "
+                                 "Nothing was sent to Codex. Fix the message and send it again "
+                                 "as a new issue with a new id.")
+            return False
+        if conflicts:
+            self.note_message_conflict(number, {number, *conflicts})
+        if route and not route_fault:
+            # A reply lookup can take time. Revalidate the issue and claims before handing off.
+            fresh, fresh_comments = self.github.inspect(number)
+            done, claim = self.desktop_issue_markers(fresh, fresh_comments, message)
+            if done or claim is not None:
+                self.state.log(self.clock(), "skip_done" if done else "skip_claimed", issue=number)
+                return False
+            if (self.paused() or not self.eligible(fresh) or fresh.get("body") != issue.get("body")
+                    or fresh.get("title") != issue.get("title")
+                    or labels(fresh) != labels(issue)):
+                return False
+            if not self.desktop_ready(route, number) or self.paused():
+                return False
+            reservation = self.state.reserve_desktop_issue(self.github.repo, message.id, number)
+            if reservation is not None:
+                self.desktop_handoffs.add(route.thread)
+                self.state.set(f"desktop_busy_since:{number}", 0)
+                self.state.log(self.clock(), "desktop_notice_reserved", issue=number)
+                status, queue_id = self.desktop_queue(route.thread, number)
+                self.state.record_desktop_delivery(reservation, status, queue_id)
+                self.state.log(self.clock(), f"desktop_notice_{status}", issue=number, queue_id=queue_id)
+                if status != "queued":
+                    self.report_desktop_delivery_issue(number)
+            # The coordinator owns protocol claim, answer, and closure. Queue admission is provisional.
             return False
         human = message.needs == "human" or HUMAN_LABEL in labels(issue)
         title = issue.get("title") or ""
         test = "[XMSG doorbell test]" in title
         inline_eval = "[XMSG eval]" in title
         quiet_message = message.kind in {"fyi", "result"}
+        if (message.kind == "result" and not route and not (human or test or inline_eval)
+                and not self.state.sent_message(message.reply_to)):
+            # Closing it here would lose an answer that no Codex chat ever saw.
+            route_fault = "unmatched_result"
         send_reply = not (test or inline_eval or quiet_message) and (
             self.ringing_results or message.needs == "reply" or REPLY_REQUEST.search(message.text)
         )
-        if not (human or test or quiet_message):
+        if not (human or test or quiet_message or route_fault):
             if self.limits(message.id, number):
                 return False
             if self.check_worker:
@@ -978,8 +1438,12 @@ class Watcher:
                     self.check_worker()
                 except DoorbellError as exc:
                     self.state.log(self.clock(), str(exc), issue=number)
-                    self.alert_once("codex_version_fault_notified",
-                                    "CrossCom paused model runs because this Codex version failed its sandbox self-test.")
+                    if str(exc) != "codex_activity_locked":
+                        self.alert_once("codex_version_fault_notified",
+                                        "CrossCom paused model runs because this Codex version "
+                                        + ("changed the local tables that show whether a chat is idle."
+                                           if str(exc) == "codex_activity_schema_changed"
+                                           else "failed its sandbox self-test."))
                     return False
                 self.state.set("codex_version_fault_notified", 0)
         if self.paused():
@@ -999,6 +1463,9 @@ class Watcher:
         if test:
             self.complete(number, message, lease, run, "inline",
                           f"Doorbell test received by Codex at {iso(self.clock())}")
+            return True
+        if route_fault:
+            self.hold(number, message, lease, run, route_fault)
             return True
         if quiet_message:
             self.complete(number, message, lease, run, "inline", "")
@@ -1105,6 +1572,7 @@ class Watcher:
                 or label not in labels(result)):
             raise DoorbellError("reply_unconfirmed")
         self.show_reply(result["number"], mid, number, message, text)
+        self.state.set(f"conversation_issue:{mid}", result["number"])
         return issue_link(result["number"], self.github.repo)
 
     def show_reply(self, number, mid, original_number, original, text):
@@ -1369,7 +1837,8 @@ def main():
             nonlocal executable
             if executable is None:
                 candidate = codex_binary()
-                check_codex_version(candidate, folder, worker_home)
+                check_codex_version(candidate, folder, worker_home,
+                                    activity_probe=schema_matches if routes else None)
                 executable = candidate
 
         def work(message):
@@ -1379,13 +1848,23 @@ def main():
             except DoorbellError as exc:
                 return WorkerResult(str(exc))
 
+        route_error = False
+        try:
+            routes = DesktopRoute.load(folder)
+            if {route.sender for route in routes} - set(project_codes(settings.projects)):
+                raise DoorbellError("desktop_route_sender_not_configured")
+        except DoorbellError:
+            routes, route_error = (), True
+        from desktop_activity import activity, pending_notices, schema_matches
         watcher = Watcher(folder, GitHub(gh, settings.repo, settings.owner, settings.excluded), work,
                           protocol_sha=settings.protocol_sha, rules_commit=settings.rules_commit,
                           projects=settings.projects,
                           workspace_handoff=settings.workspace_handoff, check_worker=check_worker,
                           show_conversation=settings.show_conversation, require_private=True,
                           ringing_results=settings.ringing_results,
-                          worker_preflight=lambda: validate_worker_home(worker_home, require_auth=True))
+                          worker_preflight=lambda: validate_worker_home(worker_home, require_auth=True),
+                          desktop_routes=routes, desktop_route_error=route_error,
+                          desktop_activity=activity, desktop_pending=pending_notices)
         if args.reset_failures:
             # Also lets a Codex version that failed its self-test be tested again.
             (folder / "codex-verified.json").unlink(missing_ok=True)

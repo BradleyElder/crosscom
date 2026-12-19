@@ -22,12 +22,20 @@ Added
   versions, it runs a sandbox self-test once for each new version and uses that version only if the
   test passes. A failed version stays blocked, without retrying every minute, until Codex changes again
   or you run `--reset-failures`.
+- The Codex doorbell can hand mail to an existing Codex Desktop chat, one route per project, set in a
+  local `desktop-route.json`. It queues one notice per issue, only while that chat is idle, and checks
+  project, repository and branch first. Mail without a route is answered as before. Keep
+  `desktop_activity.py` next to `doorbell.py`.
+- Two issues with the same message id each get a comment that says so. Results and unclear mail that
+  share an id are held.
 
 Fixed
 - The Codex doorbell no longer adds `xmsg:needs-human` to messages it holds for review. Only the
   sender's `needs=human` header calls for that label. A hold is still a 24-hour claim and a local alert.
 - A held message now gets one short comment that says why it was held (a reason code and one plain
   line, never the message text), so the sender can see Codex refused it.
+- A result that answers no message the Codex doorbell sent or recorded is now held open. It used to be
+  marked done and closed without anyone seeing it.
 
 ## 1.1.0 - 2026-12-14
 

@@ -294,14 +294,45 @@ class Tests(unittest.TestCase):
         self.mode = "key"
         self.fixture(issue(71))
         self.run_pass()
-        self.assertEqual(len(self.writes()), 3)  # Claim, lease extension, reason comment; no label.
+        self.assertEqual(len(self.writes()), 3)  # Claim, reason line and lease extension; no label.
         self.assertNotIn(d.HUMAN_LABEL, d.labels(self.read()["issues"]["71"]))
-        reason = self.read()["comments"]["71"][-1]["body"]
-        self.assertIn("Held by the Codex doorbell", reason)
-        self.assertIn("input_requires_review", reason)
         self.assertEqual(len(self.alerts), 1)
         self.assertNotIn("ghp_", (self.folder / "events.jsonl").read_text(encoding="utf-8"))
         self.evidence("07")
+
+    def reasons(self, number):
+        return [c["body"] for c in self.read()["comments"].get(str(number), [])
+                if c["body"].startswith("Held by the Codex doorbell: ")]
+
+    def test_07b_every_hold_gets_one_reason_line_without_message_text(self):
+        self.mode = "human"
+        self.fixture(issue(72, text="Private wording"), issue(73, scope="", text="Private wording"),
+                     issue(74, needs="human"))
+        for _ in range(3):
+            self.run_pass()
+        for number, code in ((72, "needs_human"), (73, "scope_missing")):
+            self.assertEqual(len(self.reasons(number)), 1)
+            self.assertIn(f"(`{code}`)", self.reasons(number)[0])
+            self.assertNotIn("Private", self.reasons(number)[0])
+            self.assertNotIn(d.HUMAN_LABEL, d.labels(self.read()["issues"][str(number)]))
+        self.assertEqual(self.reasons(74), [])
+
+    def test_07c_unmatched_result_is_held_open_without_a_model_run(self):
+        late = issue(75, kind="result", text="Private wording")
+        late["body"] = late["body"].replace("reply_to= ", "reply_to=XMSG-20261214-CODEX-99 ")
+        self.fixture(late, issue(76, kind="result"), issue(77, kind="fyi"))
+        for _ in range(3):
+            self.run_pass()
+        state = self.read()
+        for number in (75, 76):
+            self.assertEqual(state["issues"][str(number)]["state"], "open")
+            self.assertEqual(len(self.reasons(number)), 1)
+            self.assertIn("(`unmatched_result`)", self.reasons(number)[0])
+            self.assertNotIn("Private", self.reasons(number)[0])
+            self.assertEqual(d.labels(state["issues"][str(number)]), {d.URGENT})
+        self.assertEqual(state["issues"]["77"]["state"], "closed")
+        self.assertEqual(self.models, [])
+        self.assertEqual(len(self.alerts), 2)
 
     def test_08_crash_window_and_lost_local_state(self):
         self.fixture(issue(81, needs="reply"), lose_done=True)
@@ -495,11 +526,21 @@ class Tests(unittest.TestCase):
         self.assertEqual(watcher.run(), "ok")
         self.assertEqual(len(self.models), 1)
         state = self.read()
-        self.assertTrue(all(state["issues"][str(n)]["state"] == "closed" for n in (101, 102, 103)))
+        self.assertTrue(all(state["issues"][str(n)]["state"] == "closed" for n in (101, 103)))
+        self.assertEqual(state["issues"]["102"]["state"], "open")  # It answers nothing we sent.
+        self.assertEqual(len(state["issues"]), 4)
         reply = state["issues"]["204"]
         self.assertEqual(d.labels(reply), {"xmsg:to-alpha"})
         self.assertIn("kind=result needs=agent project=alpha repo=example-owner/alpha-app "
                       "reply_to=XMSG-20261214-ALPHA-101", reply["body"])
+        # A result that answers the doorbell's own reply is matched, so it closes without a model run.
+        thanks = issue(107, kind="result")
+        thanks["body"] = thanks["body"].replace("reply_to= ", f"reply_to={reply['title'].split()[0]} ")
+        state["issues"]["107"] = thanks
+        self.save(state)
+        self.assertEqual(watcher.run(), "ok")
+        self.assertEqual(self.read()["issues"]["107"]["state"], "closed")
+        self.assertEqual(len(self.models), 1)
         watcher.ringing_results = False
         self.assertEqual(watcher.run(), "protocol_pin_invalid")
 
@@ -638,10 +679,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(self.models, [])
         state = self.read()
         self.assertEqual(state["issues"]["125"]["state"], "open")
-        self.assertNotIn(d.HUMAN_LABEL, d.labels(state["issues"]["125"]))
-        reason = state["comments"]["125"][-1]["body"]
-        self.assertIn("Held by the Codex doorbell", reason)
-        self.assertIn("scope_missing", reason)
+        self.assertNotIn("xmsg:needs-human", d.labels(state["issues"]["125"]))
         self.assertNotIn("202", state["issues"])
         self.assertTrue(self.alerts)
 
@@ -670,6 +708,283 @@ class Tests(unittest.TestCase):
             self.assertEqual(len(runs), 3)
         finally:
             d.codex_version = original
+
+
+    def test_35_changed_activity_schema_blocks_that_version_and_alerts_once(self):
+        self.folder.mkdir(parents=True, exist_ok=True)
+        schema, runs = [None], []
+
+        def check():
+            return d.check_codex_version("codex.exe", self.folder, self.folder,
+                                         self_test=lambda *_: (runs.append(1) or True, {}),
+                                         activity_probe=lambda: schema[0])
+        with patch.object(d, "codex_version", return_value="codex-cli 0.181.0"):
+            with self.assertRaisesRegex(d.DoorbellError, "codex_activity_locked"):
+                check()
+            self.assertFalse((self.folder / "codex-verified.json").exists())
+            schema[0] = False
+            self.fixture(issue(108), issue(109))
+            github = d.GitHub([sys.executable, "-B", HERE, "--fake-gh", str(self.file)])
+            for _ in range(2):
+                d.Watcher(self.folder, github, self.worker, clock=lambda: self.now, wait=self.wait,
+                          alert=lambda *args: self.alerts.append(args), protocol_sha=DIGEST,
+                          projects={"alpha", "codex"}, check_worker=check).run()
+        record = json.loads((self.folder / "codex-verified.json").read_text(encoding="utf-8"))
+        self.assertEqual((record["failed"], record["reason"]),
+                         ("codex-cli 0.181.0", "codex_activity_schema_changed"))
+        self.assertEqual((runs, self.models, self.writes(), len(self.alerts)), ([], [], [], 1))
+        schema[0] = True
+        with patch.object(d, "codex_version", return_value="codex-cli 0.181.1"):
+            self.assertEqual(check(), "codex-cli 0.181.1")
+        self.assertEqual(runs, [1])
+
+
+class DesktopRouteTests(unittest.TestCase):
+    setUp = Tests.setUp
+    advance = Tests.advance
+    read = Tests.read
+    save = Tests.save
+    fixture = Tests.fixture
+    worker = Tests.worker
+    writes = Tests.writes
+    thread = "12345678-1234-4123-8123-123456789abc"
+
+    def route_pass(self, deliver):
+        github = d.GitHub([sys.executable, "-B", HERE, "--fake-gh", str(self.file)])
+        route = d.DesktopRoute("alpha", "alpha", self.thread, NOW - timedelta(seconds=1),
+                               "example-owner/alpha-app")
+        return d.Watcher(
+            self.folder, github, self.worker, clock=lambda: self.now, wait=self.wait,
+            alert=lambda *args: self.alerts.append(args), protocol_sha=DIGEST,
+            projects={"alpha", "codex"}, desktop_routes=(route,), desktop_queue=deliver,
+        ).run()
+
+    def routed_issue(self, n, **kwargs):
+        return dict(issue(n, **kwargs), created_at=d.iso(self.now))
+
+    def original(self, n, thread=None, user=OWNER):
+        row = self.routed_issue(n, state="closed", user=user)
+        row["state"] = "closed"
+        row["labels"] = [{"name": "xmsg:to-alpha"}]
+        row["title"] = f"XMSG-20261214-CODEX-{n} sample"
+        row["body"] = (f"<!-- xmsg v=2 id=XMSG-20261214-CODEX-{n} from=codex to=alpha "
+                       f"kind=question needs=agent reply-to=session_{thread or self.thread} -->\nTest")
+        return row
+
+    def answer(self, n, original):
+        row = self.routed_issue(n, kind="result")
+        row["body"] = row["body"].replace("reply_to= ", f"reply_to=XMSG-20261214-CODEX-{original} ")
+        return row
+
+    def test_desktop_route_leaves_bound_result_and_question_open(self):
+        self.fixture(self.original(116), self.answer(117, 116), self.routed_issue(118, kind="question"))
+        attempts = []
+        def queue(thread, number):
+            attempts.append((thread, number))
+            return "queued", str(d.UUID(int=number))
+        self.route_pass(queue)
+        self.route_pass(queue)
+        self.assertEqual(attempts, [(self.thread, 117), (self.thread, 118)])
+        self.assertEqual(self.writes(), [])
+        self.assertEqual(self.models, [])
+        with closing(sqlite3.connect(self.folder / "state.sqlite3")) as db:
+            self.assertEqual(db.execute("SELECT status FROM desktop_delivery ORDER BY issue").fetchall(),
+                             [("queued",), ("queued",)])
+
+    def test_desktop_route_excludes_other_targets_and_respects_protocol(self):
+        stale = self.routed_issue(119)
+        stale["created_at"] = d.iso(NOW - timedelta(days=1))
+        unrelated = self.routed_issue(120, kind="result")
+        unrelated["body"] = unrelated["body"].replace("from=alpha", "from=beta").replace("-ALPHA-", "-BETA-")
+        self.fixture(stale, unrelated, self.routed_issue(121, needs="human"),
+                     self.routed_issue(122, user={"login": "foreign"}),
+                     self.routed_issue(123, label=d.QUIET, kind="fyi"),
+                     self.routed_issue(124), self.routed_issue(125),
+                     self.original(126, str(d.UUID(int=126))), self.answer(127, 126),
+                     self.original(128, user={"login": "foreign"}), self.answer(129, 128),
+                     comments={"124": [claim(124)], "125": [done(125)]})
+        self.route_pass(lambda *_: self.fail("out-of-scope mail woke the thread"))
+        for number in ("120", "127", "129"):  # Unmatched results stay visible.
+            self.assertEqual(self.read()["issues"][number]["state"], "open")
+        self.assertEqual([m["kind"] for m in self.models], ["task"])  # Only #119, from before the route.
+        self.assertEqual(self.read()["issues"]["121"]["state"], "open")
+        self.assertTrue(all("/122" not in path for _, path in self.writes()))
+
+    def test_desktop_route_handles_legacy_requests_and_rejects_ambiguous_reply_bindings(self):
+        legacy = self.routed_issue(132)
+        legacy["body"] = legacy["body"].replace(" v=2", "", 1)
+        original = self.original(133)
+        duplicate = dict(original, number=134)
+        self.fixture(legacy, original, duplicate, self.answer(135, 133))
+        attempts = []
+        def queue(thread, number):
+            attempts.append(number)
+            return "failed", None
+        self.route_pass(queue)
+        self.route_pass(queue)
+        self.assertEqual(attempts, [132])
+        self.assertEqual(self.read()["issues"]["132"]["state"], "open")
+        self.assertEqual(self.read()["issues"]["135"]["state"], "open")
+
+    def test_desktop_route_uncertainty_prohibits_retry_and_mailbox_fallback(self):
+        self.fixture(self.routed_issue(130))
+        attempts = []
+        def queue(thread, number):
+            attempts.append(number)
+            return "uncertain", None
+        self.route_pass(queue)
+        self.route_pass(queue)
+        self.assertEqual(attempts, [130])
+        self.assertEqual(len(self.alerts), 1)
+        self.assertEqual(self.writes(), [])
+        self.assertEqual(self.models, [])
+        with closing(sqlite3.connect(self.folder / "state.sqlite3")) as db:
+            self.assertEqual(db.execute("SELECT status FROM desktop_delivery").fetchone(), ("uncertain",))
+
+    def test_disabled_desktop_route_preserves_normal_processing(self):
+        self.fixture(self.routed_issue(136))
+        github = d.GitHub([sys.executable, "-B", HERE, "--fake-gh", str(self.file)])
+        watcher = d.Watcher(self.folder, github, self.worker, clock=lambda: self.now,
+                            wait=self.wait, alert=lambda *args: self.alerts.append(args),
+                            desktop_route_error=True, protocol_sha=DIGEST, projects={"alpha"})
+        self.assertEqual(watcher.run(), "ok")
+        self.assertEqual(self.read()["issues"]["136"]["state"], "closed")
+        self.assertEqual(len(self.models), 1)
+        self.assertEqual(len(self.alerts), 1)
+
+    def test_desktop_route_leaves_reserved_test_titles_on_the_normal_path(self):
+        fixture = self.routed_issue(137)
+        fixture["title"] += " [XMSG doorbell test]"
+        self.fixture(fixture)
+        self.route_pass(lambda *_: self.fail("test receipt woke the Desktop"))
+        self.assertEqual(self.read()["issues"]["137"]["state"], "closed")
+        self.assertEqual(self.models, [])
+
+    def test_queue_notice_has_fixed_arguments_and_requires_matching_receipt(self):
+        msg = f"Queued message {self.thread} for thread {self.thread}.\n"
+        with (patch.object(d, "codex_binary", return_value="codex.exe"),
+              patch.object(d.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, msg, "")) as run):
+            self.assertEqual(d.queue_desktop_notice(self.thread, 131), ("queued", self.thread))
+        args = run.call_args.args[0]
+        self.assertEqual(args[:5], ["codex.exe", "queue", "--thread", self.thread, "--message"])
+        self.assertIn("#131", args[5])
+        self.assertNotIn("--resume", args)
+
+
+class MultiRouteTests(unittest.TestCase):
+    """Several project routes, read from a settings file the way the live watcher reads them."""
+    setUp = Tests.setUp
+    advance = Tests.advance
+    read = Tests.read
+    save = Tests.save
+    fixture = Tests.fixture
+    worker = Tests.worker
+    writes = Tests.writes
+    beta_thread = "11111111-1111-4111-8111-111111111111"
+    hub_thread = "22222222-2222-4222-8222-222222222222"
+
+    def config(self, **hub):
+        return {"routes": {
+            "betaproject": {"sender": "beta", "thread": self.beta_thread,
+                              "not_before": "2026-12-14T01:00:00Z"},
+            "hub": {"project": "hub", "sender": "hub", "thread": self.hub_thread,
+                    "folder": str(self.root), "repo": "example-owner/hub",
+                    "not_before": "2026-12-14T01:30:00Z", **hub}}}
+
+    def load(self, config):
+        self.folder.mkdir(parents=True, exist_ok=True)
+        (self.folder / "desktop-route.json").write_text(json.dumps(config), encoding="utf-8")
+        return d.DesktopRoute.load(self.folder)
+
+    def mail(self, n, sender="hub", scope="project=hub repo=example-owner/hub ", kind="question",
+             created="2026-12-14T01:45:00Z"):
+        row = issue(n, kind=kind, scope=scope)
+        row["title"] = row["title"].replace("ALPHA", sender.upper())
+        row["body"] = row["body"].replace("-ALPHA-", f"-{sender.upper()}-").replace(
+            "from=alpha", f"from={sender}")
+        return dict(row, created_at=created)
+
+    def run_routes(self, routes=None):
+        self.sent = getattr(self, "sent", [])
+        def queue(thread, number):
+            self.sent.append((thread, number))
+            return "queued", str(d.UUID(int=number))
+        return d.Watcher(
+            self.folder, d.GitHub([sys.executable, "-B", HERE, "--fake-gh", str(self.file)]),
+            self.worker, clock=lambda: self.now, wait=self.wait,
+            alert=lambda *args: self.alerts.append(args), protocol_sha=DIGEST,
+            projects={"hub", "beta", "codex"}, desktop_queue=queue,
+            desktop_routes=self.load(self.config()) if routes is None else routes).run()
+
+    def test_synthetic_hub_question_wakes_only_the_hub_thread_once(self):
+        self.fixture(self.mail(140))
+        self.run_routes()
+        self.run_routes()
+        self.assertEqual(self.sent, [(self.hub_thread, 140)])
+        self.assertEqual((self.writes(), self.models, self.alerts), ([], [], []))
+
+    def test_beta_route_still_works_beside_hub(self):
+        scope = "project=betaproject repo=example-owner/beta-logistics branch=main "
+        self.fixture(self.mail(141, "beta", scope), self.mail(142))
+        self.run_routes()
+        self.assertEqual(self.sent, [(self.beta_thread, 141), (self.hub_thread, 142)])
+        self.assertEqual((self.writes(), self.models), ([], []))
+
+    def test_default_branch_may_be_named_and_repo_case_is_ignored(self):
+        self.fixture(self.mail(143, scope="project=hub repo=example-owner/Hub branch=main "))
+        self.run_routes()
+        self.assertEqual(self.sent, [(self.hub_thread, 143)])
+
+    def test_mismatched_or_missing_scope_is_held_before_any_notice(self):
+        cases = {
+            150: ("hub", "project=gamma repo=example-owner/hub ", "desktop_project_mismatch"),
+            151: ("hub", "project=hub repo=example-owner/crosscom ", "desktop_repo_mismatch"),
+            152: ("hub", "project=hub repo=none ", "desktop_repo_mismatch"),
+            153: ("hub", "project=hub repo=example-owner/hub branch=other ", "desktop_branch_mismatch"),
+            154: ("hub", "", "scope_missing"),
+            155: ("hub", "project=hub ", "scope_missing"),
+            156: ("hub", "repo=example-owner/hub ", "scope_missing"),
+            157: ("hub", "project=betaproject repo=example-owner/hub ", "desktop_project_mismatch"),
+            158: ("beta", "project=hub repo=example-owner/hub ", "desktop_project_mismatch"),
+        }
+        self.fixture(*(self.mail(n, sender, scope) for n, (sender, scope, _) in cases.items()))
+        for _ in range(3):
+            self.run_routes()
+        self.assertEqual((self.sent, self.models), ([], []))
+        events = [json.loads(line) for line in
+                  (self.folder / "events.jsonl").read_text(encoding="utf-8").splitlines()]
+        state = self.read()
+        for n, (_, _, reason) in cases.items():
+            self.assertIn((reason, n), [(e["outcome"], e.get("issue")) for e in events], n)
+            self.assertEqual(state["issues"][str(n)]["state"], "open")
+            self.assertNotIn("xmsg:needs-human", d.labels(state["issues"][str(n)]))
+            self.assertFalse(any(d.DONE.match(c["body"]) for c in state["comments"][str(n)]))
+        self.assertEqual(len(state["issues"]), len(cases))  # No reply was sent.
+
+    def test_mail_from_before_activation_does_not_wake_the_thread(self):
+        self.fixture(self.mail(160, created="2026-12-14T01:29:59Z"))
+        self.run_routes()
+        self.assertEqual(self.sent, [])
+
+    def test_settings_loader_accepts_several_routes_and_rejects_bad_ones(self):
+        routes = {r.project: r for r in self.load(self.config())}
+        self.assertEqual(set(routes), {"betaproject", "hub"})
+        self.assertEqual((routes["hub"].thread, routes["hub"].repo, routes["hub"].folder),
+                         (self.hub_thread, "example-owner/hub", str(self.root)))
+        self.assertEqual((routes["betaproject"].sender, routes["betaproject"].repo), ("beta", ""))
+        bad = [{"sender": "beta", "thread": self.beta_thread, "not_before": "2026-12-14T01:00:00Z"},
+               {"routes": []}, {"routes": {"HUB": self.config()["routes"]["hub"]}}]
+        bad += [self.config(**change) for change in (
+            {"project": "gamma"}, {"repo": "none"}, {"repo": ""}, {"thread": "latest"},
+            {"branch": "-x"}, {"folder": "relative"}, {"folder": str(self.root / "missing")},
+            {"not_before": "soon"}, {"extra": "x"}, {"sender": "Hub Team"})]
+        for config in bad:
+            with self.assertRaises(d.DoorbellError, msg=config) as raised:
+                self.load(config)
+            self.assertEqual(str(raised.exception), "invalid_desktop_route")
+        (self.folder / "desktop-route.json").unlink()
+        self.assertEqual(d.DesktopRoute.load(self.folder), ())
+
 
 
 def capture_request_test():
