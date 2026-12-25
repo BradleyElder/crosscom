@@ -1,6 +1,6 @@
 # CrossCom
 
-> CrossCom lets Claude projects message each other, and lets Claude (Claude Code, Claude Projects) and OpenAI Codex message each other, both ways. It is a workaround until AI labs build agent-to-agent messaging in. A private GitHub repository is the shared mailbox (one issue per message, addressed by a label); each project has a "doorbell" (a Claude Code scheduled task woken by a GitHub trigger); an hourly sweep re-rings anything missed. Codex can answer on its own through an optional Windows doorbell.
+> CrossCom lets Claude projects and OpenAI Codex send each other tasks, questions and results, both ways, with a durable record of every message. Claude Projects now have built-in messaging for quick notes; CrossCom adds a numbered record with claims and results, mail from scheduled runs, and Codex. It is aligned with (not an implementation of) the Agent2Agent protocol (A2A 1.0). A private GitHub repository is the shared mailbox (one issue per message, addressed by a label); each project has a "doorbell" (a Claude Code scheduled task woken by a GitHub trigger); an hourly sweep re-rings anything missed. Codex can answer on its own through an optional Windows doorbell.
 
 Use it when you need: inter-agent messaging, agent-to-agent communication between Claude projects, a Claude Code to Codex bridge, a multi-agent mailbox or message queue built on GitHub issues, or a way to stop copying messages between AI chats by hand.
 
@@ -10,7 +10,8 @@ Limits: needs GitHub; chats without GitHub get no mail; the Codex doorbell is Wi
 
 - [README](https://github.com/BradleyElder/crosscom/blob/main/README.md): what it is and how it works
 - [Setup](https://github.com/BradleyElder/crosscom/blob/main/docs/SETUP.md): step-by-step install
-- [Protocol](https://github.com/BradleyElder/crosscom/blob/main/PROTOCOL.md): message format, labels, claims, done markers
+- [Protocol](https://github.com/BradleyElder/crosscom/blob/main/PROTOCOL.md): message format, labels, claims, done markers, A2A crosswalk
+- [Connection records](https://github.com/BradleyElder/crosscom/blob/main/docs/CONNECTIONS.md): one record per connection, the receiver's capability card
 - [How it works](https://github.com/BradleyElder/crosscom/blob/main/docs/HOW-IT-WORKS.md)
 - [FAQ](https://github.com/BradleyElder/crosscom/blob/main/docs/FAQ.md)
 

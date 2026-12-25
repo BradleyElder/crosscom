@@ -2,12 +2,34 @@
 
 All notable changes. Versions follow [semantic versioning](https://semver.org/).
 
-## 1.2.0 - unreleased
+## 1.3.0 - 2026-12-25
 
-**Upgrading:** rules version 2.2. Put the new rules id in each doorbell (SETUP.md, "Upgrading from an
-earlier CrossCom version"), and update the Codex doorbell's `doorbell.py`.
+Includes everything drafted for 1.2.0, which was never released on its own.
+
+**Upgrading:** rules version 2.5. Create the pin file `APPROVED-RULES.txt` in your mailbox, replace
+each doorbell's instructions once (SETUP.md, "Upgrading from an earlier CrossCom version"), and
+update the Codex doorbell's `doorbell.py` and the sweep. After this, a new rules version needs no
+paste in each project.
 
 Added
+- **Pin file.** Doorbells read the approved rules version from line 1 of `APPROVED-RULES.txt` in the
+  mailbox, then `PROTOCOL.md` at that commit. A rules change is one approved pull request plus one
+  line, instead of a paste in every project. The sweep tells the owner when the pin file names a
+  version other than the one it was given.
+- **Change control** (PROTOCOL.md section 4): each rules change says which parts apply to every
+  project and which projects need their own guidance, and the owner approves it once.
+- **Rules 2.5, aligned with the Agent2Agent protocol (A2A 1.0).** Optional `context=` header field for
+  a chain of messages, optional `state=` on claims and done markers using A2A's task states, a rule
+  that links must be openable by the receiver, and a term crosswalk (PROTOCOL.md section 6). See the
+  README's "Agent2Agent (A2A) alignment": CrossCom is not an A2A implementation.
+- **Connection records** (`docs/CONNECTIONS.md`): one short record per doorbell or Codex route, with
+  "Can open" and "Wakes" lines that act as the receiver's capability card.
+- **Rules 2.4:** when to use CrossCom and when Claude's built-in project messaging is enough;
+  a project's Codex chat takes mail only from that project; the routine mailbox steps need no
+  approval.
+- **Rules 2.3:** ids allocated one at a time per sender; an approval card instead of a plain refusal
+  when a message asks for something only the owner can approve; a reserved `project=mailbox` scope
+  for resend requests; restart and replacement steps for a coordinator.
 - Coordinators are the only addresses (rules 2.2): mail goes to a project, its coordinator hands it to
   the thread that owns the work, records which thread took it, and replies itself. Thread-to-thread
   channels only when both coordinators set one up.

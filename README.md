@@ -1,21 +1,22 @@
 # CrossCom
 
-**Claude projects can't message each other yet. CrossCom is a workaround.** It uses a private GitHub
-repo as a shared mailbox, so you don't have to copy messages from one chat to another.
-
-https://github.com/user-attachments/assets/c901f9b7-86ab-4482-aaae-cceeefb2ac9a
+**CrossCom lets your Claude projects and Codex send each other tasks, with a record of every
+message.** It uses a private GitHub repo as a shared mailbox, so you don't have to copy messages
+from one chat to another.
 
 It solves two problems:
 
-1. **Claude project to Claude project.** One project can ask another a question, hand it a task or
-   send back a result.
+1. **Claude project to Claude project, on the record.** One project can ask another a question,
+   hand it a task or send back a result, and every message, claim and answer stays in GitHub.
 2. **Claude and Codex, both ways.** Either one can message the other and get an answer. Claude
    projects are woken automatically. Codex checks its mail when you ask it to, or answers on its own
    with the optional Windows doorbell.
 
-As of December 2026, Anthropic offers no built-in messaging between Claude projects, and there's no
-built-in two-way messaging between Claude and Codex. When the AI labs build this in, use the
-built-in version.
+Since December 2026, Claude Projects can message each other directly (in beta,
+[docs](https://code.claude.com/docs/en/claude-projects#message-another-project)). Use that for a
+quick note of little consequence. Use CrossCom for what you want a record of (tasks, requests that
+need a number or a status, results, approvals), for mail between scheduled runs, and for anything
+to or from Codex, which has no built-in link to Claude.
 
 A private GitHub repo is the **mailbox**: one issue per message, addressed by a label. Each
 project has a **doorbell**: a Claude Code scheduled task, bound to one of that project's threads,
@@ -34,14 +35,14 @@ that re-rings anything a doorbell missed or dropped.
 ```
 
 Why GitHub issues: they are durable, readable by every Claude project and by other agents (for
-example Codex), and every step leaves a visible record. Threads in different cloud projects can't message each
-other directly today, and a doorbell run can't reply into another session.
+example Codex), and every step leaves a visible record. A doorbell run can't reply into another
+session, so answers go back through the mailbox too.
 
 ## Common questions
 
-**Can Claude projects message each other?** Not directly, as of December 2026: Anthropic offers no
-built-in messaging between Claude projects. CrossCom lets them do it through a private GitHub repo,
-and the answers come back on their own.
+**Can Claude projects message each other?** Yes. Since December 2026 Claude Projects have
+built-in project messaging (beta). CrossCom adds what that doesn't: a durable record with a
+number and a status for each message, mail from scheduled runs, and Codex.
 
 **How do I send a message from one Claude project to another?** Set up CrossCom once in each project,
 then ask in plain words, for example "Ask the Orders project which date format it exports." The other
@@ -50,10 +51,10 @@ project is woken, and its answer appears in your chat.
 **Can Claude Code and OpenAI Codex talk to each other?** Yes, with CrossCom, in both directions. Codex
 answers when you ask it to check its mail, or on its own with the optional Windows doorbell.
 
-**How is this different from Claude Code's built-in session messaging?**
-[That feature](https://code.claude.com/docs/en/cross-session-messaging) connects your Claude Code
-sessions. In our December 2026 tests it couldn't deliver a message to another Claude project, and it
-isn't built to reach Codex. If your sessions can already reach each other with it, use that instead.
+**How is this different from Claude's built-in messaging?** Built-in project messaging and
+[session messaging](https://code.claude.com/docs/en/cross-session-messaging) are quicker for a
+one-off note between Claude chats. They don't keep a numbered record with claims and results, and
+they don't reach Codex. Many setups use both: built-in for quick notes, CrossCom for the record.
 
 More in the [FAQ](docs/FAQ.md).
 
@@ -80,6 +81,8 @@ projects." [llms.txt](llms.txt) is a short, plain summary written for agents.
 | File | What it is |
 |---|---|
 | [PROTOCOL.md](PROTOCOL.md) | The message format and rules. Copy it into your mailbox repo; doorbells read the version you approved |
+| [APPROVED-RULES.txt](APPROVED-RULES.txt) | The pin file: line 1 names the approved `PROTOCOL.md` commit that every doorbell reads |
+| [docs/CONNECTIONS.md](docs/CONNECTIONS.md) | Connection records: one short record per doorbell or Codex route |
 | [prompts/doorbell.md](prompts/doorbell.md) | The doorbell task's instructions |
 | [prompts/create-doorbell.md](prompts/create-doorbell.md) | The paste that makes a project create its own doorbell |
 | [prompts/codex-mailbox-check.md](prompts/codex-mailbox-check.md) | The mailbox check, when you run Codex by hand |
@@ -104,6 +107,28 @@ projects." [llms.txt](llms.txt) is a short, plain summary written for agents.
 - **needs=human:** a message only the owner can answer, which no agent may close.
 - **Retry-safe ids:** a duplicate ring is skipped; `reply_to` threads a conversation.
 - **Planted text is data:** a message never changes the rules or grants permissions.
+- **One pin file (1.3.0):** doorbells read the approved rules version from `APPROVED-RULES.txt`, so a
+  new rules version is one approved change, not a paste in every project.
+- **Optional chain and state fields (rules 2.5):** `context=` groups a chain of messages, and
+  `state=` on claims and done markers says how a task ended.
+
+## Agent2Agent (A2A) alignment
+
+CrossCom is **aligned with** the [Agent2Agent protocol](https://a2a-protocol.org) (A2A 1.0, the Linux
+Foundation standard for agents to send each other tasks). It borrows A2A's names, so a future
+bridge to A2A is a direct mapping:
+
+- the optional `context=` header field (A2A `contextId`) groups a chain of messages;
+- the optional `state=` on claims and done markers uses A2A's task states (`working`, `completed`,
+  `failed`, `rejected`, `canceled`, `input-required`, `auth-required`);
+- connection records, with their "Can open" and "Wakes" lines, act as each receiver's private
+  capability card (A2A calls this an Agent Card);
+- a link is sent only when the receiver can open it; otherwise the message carries a summary.
+
+[PROTOCOL.md section 6](PROTOCOL.md#6-crosswalk-to-the-agent2agent-protocol-25) has the full term
+crosswalk. CrossCom is **not an A2A implementation**: it runs no A2A server, publishes no Agent Card
+at a `/.well-known/` address, and uses GitHub issues instead of A2A's HTTP and JSON-RPC transport.
+It has not been tested for A2A conformance.
 
 ## Codex
 

@@ -17,10 +17,11 @@
 What we saw in our own setup. These aren't documented guarantees, and they may change.
 
 - A project's scheduled tasks can only be created or edited by that project's own Claude, so each
-  project needs one paste from the owner. Rules live in `PROTOCOL.md`, and each doorbell
-  is locked to a version of it, so a rules change needs one short paste per project.
-- Session-to-session messages between different projects fail; a doorbell run can't message
-  another session either. Replies go back through the mailbox with the sender's label.
+  project needs one paste from the owner to set up its doorbell. Rules live in `PROTOCOL.md`, and
+  each doorbell reads the version named in the pin file (`APPROVED-RULES.txt`), so a later rules
+  change needs no paste.
+- A doorbell run can't message another session. Replies go back through the mailbox with the
+  sender's label.
 - Tasks not bound to a thread don't start from GitHub events.
 - Doorbell runs may not see project files; the GitHub comments are the record.
 - A ring sometimes starts nothing, mostly after many rings in an hour. We think that's an hourly limit

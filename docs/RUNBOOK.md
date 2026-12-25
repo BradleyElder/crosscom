@@ -18,8 +18,9 @@ answer.
 | Two claims on one issue | Overlapping runs of one doorbell | Normal. The earliest unexpired claim wins and the other run stands down. Check that only one done marker was posted |
 | "Routed to another thread" but nothing happened | The routed thread never got the message | Forward it to that thread yourself, or re-ring the issue |
 | A message sits under `xmsg:queue-<label>` | Information-only messages (fyi) don't ring | Normal. The doorbell reads it next time something else rings it; the sweep rings it after 24 hours |
-| A doorbell says the approved rules could not be read | Its rules id is wrong or short, or the project lost access to the mailbox | Check the `?ref=` line in the task against the id you approved, and that the project can still read the mailbox. It handles no mail until this is fixed |
-| The sweep opened "[XMSG rules changed]" | `PROTOCOL.md` no longer matches the version you approved | Look at the file's history. If you made the change, update the id everywhere ([SETUP.md](SETUP.md), "Changing the rules later"). If you didn't, undo it. Then close the issue |
+| A doorbell says the approved rules could not be read | Line 1 of `APPROVED-RULES.txt` is missing, wrong or short, or the project lost access to the mailbox | Check line 1 against the id you approved, and that the project can still read the mailbox. It handles no mail until this is fixed |
+| The sweep opened "[XMSG rules changed]" | `PROTOCOL.md` no longer matches the version you approved | Look at the file's history. If you made the change, approve it and update the pin file ([SETUP.md](SETUP.md), "Changing the rules later"). If you didn't, undo it. Then close the issue |
+| The sweep says `APPROVED-RULES.txt` names another version | The pin file changed after the sweep was given its id | If you approved the change, give the sweep (`XMSG_RULES`) the new id. If you didn't, put line 1 back and find out who changed it |
 | A message says it has no routing label | Someone removed the label by hand | Add `xmsg:to-<label>` again, or close it |
 | The sweep says it couldn't run, or the lock is stuck | A previous sweep crashed | Check no sweep is running, delete the lock file named in the error (one untouched for 30 minutes is ignored anyway), then run it again in report-only mode first |
 | A doorbell did something a message asked for that it shouldn't have | Prompt injection: issue text treated as instructions | Switch that doorbell off (edit the task, turn it off), review what it did, tighten its project-specific limit, then switch it back on |
@@ -32,7 +33,8 @@ To see everything open: `gh api -X GET search/issues -f q='repo:<owner>/mailbox 
 
 - **Add a project:** add its row to `PROTOCOL.md` section 5 by pull request, create its labels
   (`scripts/setup-labels.sh <owner>/mailbox <label>`), then follow SETUP.md steps 4 to 6.
-  Use the new rules id in the new doorbell; the others keep working and can be updated later.
+  The new row is a rules change: approve it and move the pin file to its commit (SETUP.md,
+  "Changing the rules later"); every doorbell picks it up on its next run.
 - **Remove a project:** delete its doorbell task in that project, remove its row from
   `PROTOCOL.md`, and close or re-address any open mail with its labels. Keep the labels so old
   issues still read correctly.

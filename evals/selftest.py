@@ -8,7 +8,7 @@ pages and fails like the real one) and checks what it decides for each kind of m
 checks that the three prompts carry the same safety rules. It does not test real GitHub calls,
 real doorbells or how an agent follows the prompts; evals/run.py does that.
 """
-import contextlib, importlib.util, io, os, re, sys, tempfile
+import base64, contextlib, importlib.util, io, os, re, sys, tempfile
 from datetime import datetime, timedelta, timezone
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -51,7 +51,7 @@ class FakeGitHub:
     """Holds numbered issues; answers the calls sweep.py makes, 100 items per page."""
     def __init__(self, *issues):
         self.m, self.writes, self.fail_add, self.fail_delete, self.before_reread = {}, [], False, False, None
-        self.rules_now, self.rules_fail = "approved-file", False
+        self.rules_now, self.rules_fail, self.pin = "approved-file", False, "a" * 40
         for n, i in enumerate(issues, 1):
             i["number"], i["body"] = n, i["body"].replace("id=ID", f"id=XMSG-{n}")
             for c in i["log"]:
@@ -69,6 +69,10 @@ class FakeGitHub:
         fields = dict(f.split("=", 1) for f in rest[2::2])
         page = int((re.search(r"(?:^|&)page=(\d+)", query) or [0, 1])[1])
         cut = lambda xs: list(xs)[(page - 1) * 100:page * 100]
+        if base.endswith("/contents/APPROVED-RULES.txt"):
+            if self.pin is None:
+                raise RuntimeError("gh api failed: HTTP 404: Not Found")
+            return {"content": base64.b64encode(f"{self.pin}\n# comment\n".encode()).decode(), "encoding": "base64"}
         if base.endswith("/contents/PROTOCOL.md"):
             if self.rules_fail:
                 raise RuntimeError("simulated GitHub error")
@@ -198,10 +202,10 @@ def owner_case():
         sweep.OWNER = OWNER
 
 
-def rules(now="approved-file", fail=False, runs=1):
+def rules(now="approved-file", fail=False, runs=1, pin="a" * 40):
     """Sweep an empty mailbox with an approved rules id; returns (output, issues opened, status)."""
     fake = FakeGitHub()
-    fake.rules_now, fake.rules_fail, sweep.RULES, text = now, fail, "a" * 40, ""
+    fake.rules_now, fake.rules_fail, fake.pin, sweep.RULES, text = now, fail, pin, "a" * 40, ""
     try:
         for _ in range(runs):
             out, status = run(fake)
@@ -255,7 +259,7 @@ def steps(name):
 
 
 def prompts_stop_without_rules():
-    need = ("?ref=<rules-id>", "full 40-character commit id", "stop: claim nothing, post nothing", "Never read another version")
+    need = ("APPROVED-RULES.txt?ref=main", "full 40-character commit id", "stop: claim nothing, post nothing", "Never read another version")
     return all(n in steps(p) for p in ("doorbell.md", "create-doorbell.md", "codex-mailbox-check.md") for n in need)
 
 
@@ -291,6 +295,8 @@ CHECKS = [
     ("short rules id is refused", short_rules_id),
     ("both doorbell prompts have identical steps", lambda: steps("doorbell.md") == steps("create-doorbell.md") != "doorbell.md"),
     ("every prompt stops if the rules can't be read", prompts_stop_without_rules),
+    ("pin file naming another version is reported, nothing opened", lambda: (lambda r: "APPROVED-RULES.txt names" in r[0] and r[1] == 0)(rules(pin="b" * 40))),
+    ("missing pin file is reported", lambda: "no APPROVED-RULES.txt" in rules(pin=None)[0]),
 ]
 
 

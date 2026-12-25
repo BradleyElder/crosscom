@@ -1074,7 +1074,7 @@ def capture_request_test():
         return names
 
     results = []
-    for payload, auth in recorded[1:]:
+    for payload, _auth in recorded[1:]:
         tree = json.dumps(payload)
         names = tools(payload.get("tools", []))
         for item in payload.get("input", []):

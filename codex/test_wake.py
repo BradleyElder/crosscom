@@ -267,7 +267,7 @@ class WakeTests(unittest.TestCase):
         self.add(239)
         old_id = self.renumber(239, "XMSG-20261214-ALPHA-901")
         with closing(sqlite3.connect(self.folder / "state.sqlite3")) as db:
-            state = d.State(self.folder, db)
+            d.State(self.folder, db)  # creates the tables
             db.execute("INSERT INTO messages VALUES (?, ?)", (old_id, 239))
             db.commit()
         self.mailbox.comments[239] = [fixture.claim(239)]

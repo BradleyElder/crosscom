@@ -44,8 +44,16 @@ git rev-parse HEAD
 ```
 
 Open `https://github.com/<owner>/mailbox/blob/<that id>/PROTOCOL.md` and read it. If it's what you
-want, that 40-character id is your `<rules-id>`. Your doorbells follow that exact version and ignore
-later edits until you give them a new id.
+want, that 40-character id is your `<rules-id>`. Put it on line 1 of the pin file, which every
+doorbell reads first:
+
+```bash
+cp ../crosscom/APPROVED-RULES.txt . && sed -i "1s/.*/<rules-id>/" APPROVED-RULES.txt
+git add APPROVED-RULES.txt && git commit -m "Approve rules <rules-id>" && git push
+```
+
+Your doorbells follow that exact version and ignore later edits to `PROTOCOL.md` until you change
+line 1.
 
 ## 3. Create the labels
 
@@ -65,7 +73,7 @@ scripts/setup-labels.sh <owner>/mailbox alpha beta gamma
 3. Fill in [prompts/create-doorbell.md](../prompts/create-doorbell.md) and paste it into **that
    project's** chat. Its Claude creates a scheduled task with no schedule, bound to a thread. In our
    testing, tasks not bound to a thread never started from GitHub events.
-4. Check that the line Claude shows you has `?ref=` followed by your full `<rules-id>`.
+4. Check that the line Claude shows you reads `APPROVED-RULES.txt` from your mailbox.
 
 ## 5. Connect the GitHub trigger
 
@@ -196,25 +204,25 @@ enough to start. To limit what agents can do in the mailbox, see [ACCESS.md](ACC
 
 ## Changing the rules later
 
-1. Edit `PROTOCOL.md` in the mailbox by pull request. Read the change yourself and merge it.
+1. Edit `PROTOCOL.md` in the mailbox by pull request. In it, say which parts apply to every project
+   and which projects need their own rule or guidance (an agent can draft this for you). Read the
+   change yourself and merge it.
 2. Get the id of **that merge** from the pull request page, open the file at that id and read it, as
    in step 2.
-3. In each project's chat, paste this with the new id filled in:
+3. Put the new id on line 1 of `APPROVED-RULES.txt`, by a second small pull request. Every doorbell
+   that reads the pin file follows the new version from its next run. No paste is needed.
+4. Use the new id in the sweep (`XMSG_RULES`) and in the Codex doorbell (`--rules-commit`), which keep
+   their own copy of it. Send any project-specific guidance as mail.
 
-   ```
-   Update this project's XMSG doorbell task so it reads the mailbox rules only at the version I approved: 'repos/<owner>/mailbox/contents/PROTOCOL.md?ref=<new id>'. If it already has ?ref=, replace the old id. Change nothing else, then show me the updated line.
-   ```
-
-4. Use the new id in the sweep (`XMSG_RULES`) and in any Codex prompt you saved.
-
-Until you've updated them all, some projects follow the old rules and some the new. That's fine for
-small wording changes. If a change affects how projects talk to each other (labels, headers,
-markers), update every project before relying on it.
+Until the pin file moves, every doorbell follows the old rules. The sweep tells you if the pin file
+names a version other than the one it was given, so a change you didn't make shows up within the
+hour.
 
 ## Upgrading from an earlier CrossCom version
 
 Doorbells you already made keep their old instructions, and any without `?ref=` still read the latest
-rules. To upgrade: put the new `PROTOCOL.md` in your mailbox (keep your section 5), approve it as in
-step 2, replace each doorbell task's instructions with the ones in
+rules. To upgrade: put the new `PROTOCOL.md` in your mailbox (keep your section 5), approve it and
+create the pin file as in step 2, replace each doorbell task's instructions with the ones in
 [prompts/doorbell.md](../prompts/doorbell.md), replace any saved Codex prompt, and update your copy of
-`sweep.py`. Then run step 6 for each project.
+`sweep.py`. Then run step 6 for each project. This is the last upgrade that needs a paste in every
+project: from 1.3.0 on, doorbells read the version from the pin file.
