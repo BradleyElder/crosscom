@@ -18,6 +18,9 @@ Added
   reach them instead of working from another copy.
 - The Codex doorbell reads the new fields, passes them to its answer, writes them into its replies, and
   holds mail that lacks them for the owner, without running a model or replying.
+- Each Desktop chat route in `desktop-route.json` can name its own Codex home with `codex_home`
+  (for example `%USERPROFILE%\\.codex-business`), so one project's mail can use a separate Codex
+  sign-in. Routes without it keep the personal `%USERPROFILE%\\.codex`, as before.
 - The Codex doorbell no longer stops on every Codex update. Instead of a fixed list of tested Codex
   versions, it runs a sandbox self-test once for each new version and uses that version only if the
   test passes. A failed version stays blocked, without retrying every minute, until Codex changes again

@@ -820,10 +820,17 @@ class DesktopRoute:
     folder: str = ""
     # Exact repo -> branches pairs. The first branch is that repo's default.
     additional_repos: tuple = ()
+    # Codex home of this route's Desktop chat; empty means the personal %USERPROFILE%\.codex.
+    codex_home: str = ""
+
+    def home_args(self):
+        """Extra argument for the Desktop helpers, only when the route has its own Codex home."""
+        return (self.codex_home,) if self.codex_home else ()
 
     @classmethod
     def load(cls, folder):
-        """Read {"routes": {"<project>": {sender, thread, not_before, repo?, branch?, folder?}}}."""
+        """Read {"routes": {"<project>": {sender, thread, not_before, repo?, branch?, folder?,
+        additional_repos?, codex_home?}}}. codex_home may use %USERPROFILE% and must exist."""
         path = folder / "desktop-route.json"
         if not path.exists():
             return ()
@@ -834,7 +841,8 @@ class DesktopRoute:
             routes = []
             for project, entry in config["routes"].items():
                 required = {"sender", "thread", "not_before"}
-                if not required <= set(entry) <= required | {"project", "repo", "branch", "folder", "additional_repos"}:
+                if not required <= set(entry) <= required | {"project", "repo", "branch", "folder", "additional_repos",
+                                                         "codex_home"}:
                     raise ValueError("invalid route settings")
                 sender, thread = entry["sender"], entry["thread"]
                 repo, work = entry.get("repo", ""), entry.get("folder", "")
@@ -845,6 +853,13 @@ class DesktopRoute:
                         or ("branch" in entry and not (repo and BRANCH.fullmatch(branch)))
                         or ("folder" in entry and not (Path(work).is_absolute() and Path(work).is_dir()))):
                     raise ValueError("invalid route entry")
+                home = entry.get("codex_home", "")
+                if "codex_home" in entry:
+                    if not isinstance(home, str) or not home:
+                        raise ValueError("invalid codex home")
+                    home = os.path.expanduser(os.path.expandvars(home))
+                    if "%" in home or not (Path(home).is_absolute() and Path(home).is_dir()):
+                        raise ValueError("invalid codex home")
                 extra = entry.get("additional_repos", {})
                 if not isinstance(extra, dict) or (extra and not (repo and work)):
                     raise ValueError("additional repos require pinned repo and folder")
@@ -858,7 +873,7 @@ class DesktopRoute:
                         raise ValueError("invalid additional repository or branches")
                     scopes[key] = tuple(branches)
                 routes.append(cls(project, sender, thread, timestamp(entry["not_before"]),
-                                  repo, branch, work, tuple(scopes.items())))
+                                  repo, branch, work, tuple(scopes.items()), home))
             return tuple(routes)
         except (OSError, ValueError, TypeError, AttributeError, KeyError) as exc:
             raise DoorbellError("invalid_desktop_route") from exc
@@ -958,7 +973,7 @@ class DesktopRoute:
         return unmatched
 
 
-def queue_desktop_notice(thread, number):
+def queue_desktop_notice(thread, number, home=None):
     if type(number) is not int or number < 1:
         return "failed", None
     notice = (f"CrossCom automated notice. Mailbox issue #{number}. "
@@ -966,7 +981,7 @@ def queue_desktop_notice(thread, number):
     env = {key: value for key, value in os.environ.items()
            if key.upper() not in {"GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN",
                                   "GITHUB_ENTERPRISE_TOKEN", "CODEX_ACCESS_TOKEN", "OPENAI_API_KEY"}}
-    env["CODEX_HOME"] = str(Path(os.environ["USERPROFILE"]) / ".codex")
+    env["CODEX_HOME"] = str(Path(home) if home else Path(os.environ["USERPROFILE"]) / ".codex")
     try:
         result = subprocess.run([codex_binary(), "queue", "--thread", thread, "--message", notice],
                                 stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace",
@@ -1257,7 +1272,11 @@ class Watcher:
         rows = [row for row in self.state.queued_notices()
                 if not self.state.get(f"stale_notice_alert:{row[0]}")]
         try:
-            pending = self.desktop_pending({queue_id for _, queue_id in rows}) if rows else ()
+            ids = {queue_id for _, queue_id in rows}
+            pending = set(self.desktop_pending(ids)) if rows else set()
+            for home in {route.codex_home for route in self.desktop_routes if route.codex_home}:
+                if rows:
+                    pending |= set(self.desktop_pending(ids, home))
         except (OSError, KeyError, ValueError, sqlite3.Error):
             self.state.log(self.clock(), "desktop_queue_unreadable")
             return
@@ -1315,7 +1334,7 @@ class Watcher:
             status = "busy"
         else:
             try:
-                status = self.desktop_activity(route.thread, route.folder)
+                status = self.desktop_activity(route.thread, route.folder, *route.home_args())
             except (OSError, ValueError, sqlite3.Error):
                 status = "unknown"
         if status == "idle":
@@ -1411,7 +1430,7 @@ class Watcher:
                 self.desktop_handoffs.add(route.thread)
                 self.state.set(f"desktop_busy_since:{number}", 0)
                 self.state.log(self.clock(), "desktop_notice_reserved", issue=number)
-                status, queue_id = self.desktop_queue(route.thread, number)
+                status, queue_id = self.desktop_queue(route.thread, number, *route.home_args())
                 self.state.record_desktop_delivery(reservation, status, queue_id)
                 self.state.log(self.clock(), f"desktop_notice_{status}", issue=number, queue_id=queue_id)
                 if status != "queued":
@@ -1838,7 +1857,7 @@ def main():
             if executable is None:
                 candidate = codex_binary()
                 check_codex_version(candidate, folder, worker_home,
-                                    activity_probe=schema_matches if routes else None)
+                                    activity_probe=probe_schemas if routes else None)
                 executable = candidate
 
         def work(message):
@@ -1856,6 +1875,12 @@ def main():
         except DoorbellError:
             routes, route_error = (), True
         from desktop_activity import activity, pending_notices, schema_matches
+
+        def probe_schemas():
+            # Check the personal home and every route's own Codex home.
+            results = [schema_matches()] + [schema_matches(home) for home in
+                                            sorted({r.codex_home for r in routes if r.codex_home})]
+            return False if False in results else None if None in results else True
         watcher = Watcher(folder, GitHub(gh, settings.repo, settings.owner, settings.excluded), work,
                           protocol_sha=settings.protocol_sha, rules_commit=settings.rules_commit,
                           projects=settings.projects,

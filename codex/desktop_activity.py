@@ -20,6 +20,11 @@ def _local_path(value):
     return path
 
 
+def _home(home=None):
+    """The Codex home a route reads: its own codex_home, or the personal folder by default."""
+    return _local_path(home) if home else _local_path(os.environ["USERPROFILE"]) / ".codex"
+
+
 def _one(path, query, thread):
     # Read committed WAL data. immutable=1 would miss recent updates.
     with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0.25)) as db:
@@ -27,9 +32,9 @@ def _one(path, query, thread):
         return db.execute(query, (thread,)).fetchone()
 
 
-def schema_matches():
+def schema_matches(home=None):
     """True or False for the tables and columns read here, or None while a database is locked."""
-    home = _local_path(os.environ["USERPROFILE"]) / ".codex"
+    home = _home(home)
     for name, query in (
             ("state_5.sqlite", "SELECT id, cwd, rollout_path, archived, history_mode FROM threads"),
             ("queue_1.sqlite", "SELECT id, thread_id FROM queued_items"),
@@ -46,18 +51,18 @@ def schema_matches():
     return True
 
 
-def pending_notices(ids):
+def pending_notices(ids, home=None):
     """Return which of these queue ids Codex still holds. Raises when the queue cannot be read."""
-    path = _local_path(os.environ["USERPROFILE"]) / ".codex" / "queue_1.sqlite"
+    path = _home(home) / "queue_1.sqlite"
     return {item for item in ids if _one(path, "SELECT 1 FROM queued_items WHERE id=?", item)}
 
 
-def activity(thread, folder):
+def activity(thread, folder, home=None):
     """Return idle, busy or unknown. Only idle permits a fresh delivery check."""
     try:
         if not isinstance(thread, str) or str(UUID(thread)) != thread:
             return "unknown"
-        home = _local_path(os.environ["USERPROFILE"]) / ".codex"  # Same as queue_desktop_notice.
+        home = _home(home)  # Same as queue_desktop_notice.
         target = _one(home / "state_5.sqlite", """
             SELECT cwd, rollout_path FROM threads
             WHERE id=? AND archived=0 AND history_mode='paginated'
