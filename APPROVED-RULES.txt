@@ -1,0 +1,7 @@
+0000000000000000000000000000000000000000
+# Line 1 is the only thing doorbells read: the full 40-character commit id of the PROTOCOL.md
+# version the owner approved. Replace the zeros with your own approved id (docs/SETUP.md step 2).
+#
+# Change line 1 only by a pull request the owner approved, the same way as a change to PROTOCOL.md.
+# The hourly sweep (scripts/sweep.py with XMSG_RULES set) tells the owner when line 1 names a version
+# other than the one the sweep was given.

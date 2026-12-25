@@ -18,11 +18,12 @@ To ring again: re-read the issue, post the xmsg-swept marker (it names the label
 label, removing it first if it was there. If that fails partway, the next sweep finishes it: it puts
 back a missing label, or rings if no label was added after the marker. Each cause rings once; after
 that it goes to the owner.
-With XMSG_RULES set, it also compares the current PROTOCOL.md with the approved version and, if
-they differ, opens one issue for the owner per new version. It never changes what doorbells follow.
+With XMSG_RULES set, it also checks that line 1 of APPROVED-RULES.txt (the pin file the doorbells
+read) still names that version, and compares the current PROTOCOL.md with it; if PROTOCOL.md
+differs, it opens one issue for the owner per new version. It never changes what doorbells follow.
 Exit status: 0 if the sweep worked (even if it has things to tell the owner), 1 if anything failed.
 """
-import argparse, json, os, re, subprocess, sys, tempfile, time
+import argparse, base64, json, os, re, subprocess, sys, tempfile, time
 from datetime import datetime, timedelta, timezone
 
 
@@ -42,6 +43,7 @@ APPLY, NOW, ONLY = _a.apply, _a.now, _a.only
 REPO = os.environ.get("XMSG_REPO", "")
 OWNER = os.environ.get("XMSG_OWNER", "")
 RULES = os.environ.get("XMSG_RULES", "")
+SKIP = {int(x) for x in os.environ.get("XMSG_SKIP", "").split(",") if x.strip().isdigit()}  # issues never re-rung (local addition)
 MAX_LEASE = timedelta(hours=48)
 LOCK = os.path.join(tempfile.gettempdir(), f"xmsg-sweep-{re.sub(r'[^A-Za-z0-9]+', '-', REPO)}.lock")
 FAILED = []
@@ -153,7 +155,32 @@ def main():
     return 1 if FAILED else 0
 
 
+def pinned():
+    """Line 1 of APPROVED-RULES.txt on the default branch, or None if there is no pin file."""
+    try:
+        f = gh(f"repos/{REPO}/contents/APPROVED-RULES.txt")
+    except RuntimeError as e:
+        if "404" in str(e) or "Not Found" in str(e):
+            return None
+        raise
+    text = base64.b64decode((f or {}).get("content", "")).decode("utf-8", "replace")
+    return (text.splitlines() or [""])[0].strip()
+
+
 def check_rules():
+    """Tell the owner when the pin file names another version, and once when PROTOCOL.md changed."""
+    out = []
+    pin = pinned()
+    if pin is None:
+        out.append("rules: no APPROVED-RULES.txt in the mailbox, so doorbells that read it will stop -> tell the owner")
+    elif pin != RULES:
+        out.append(f"rules: APPROVED-RULES.txt names {pin[:12]}, not the approved version this sweep was given "
+                   f"({RULES[:12]}). If the owner approved that change, give the sweep the new id; if not, "
+                   f"put the file back -> tell the owner")
+    return out + check_protocol()
+
+
+def check_protocol():
     """Tell the owner once when PROTOCOL.md no longer matches the approved version."""
     path = f"repos/{REPO}/contents/PROTOCOL.md"
     approved, current = gh(f"{path}?ref={RULES}")["sha"], gh(path)["sha"]
@@ -167,12 +194,12 @@ def check_rules():
         gh("-X", "POST", f"repos/{REPO}/issues", "-f", "title=[XMSG rules changed] PROTOCOL.md differs from the approved version",
            "-f", "labels[]=xmsg:needs-human", "-f",
            f"body={mark}\nPROTOCOL.md is not the version you approved ({RULES}). Doorbells locked to that version still "
-           f"follow it. Check the file's history. If you made or want the change, update the id in each doorbell and in the sweep.")
+           f"follow it. Check the file's history. If you made or want the change, approve it and put its commit on line 1 of APPROVED-RULES.txt and in the sweep.")
     return ["rules: PROTOCOL.md differs from the approved version -> tell the owner"]
 
 
 def check(i):
-    if "pull_request" in i or (ONLY is not None and i["number"] != ONLY):
+    if "pull_request" in i or i["number"] in SKIP or (ONLY is not None and i["number"] != ONLY):
         return []
     n, labels = i["number"], [l["name"] for l in i["labels"]]
     m = HDR.match(i.get("body") or "")
